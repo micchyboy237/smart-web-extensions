@@ -82,6 +82,18 @@ class FacetsResponse(BaseModel):
     years: List[dict]
 
 
+class CodeFacetItem(BaseModel):
+    code: str
+    count: int
+    completed: int
+    incomplete: int
+
+
+class FacetsCodesResponse(BaseModel):
+    code_count: int
+    codes: List[CodeFacetItem]
+
+
 class VideoIngestItem(BaseModel):
     id: Optional[str] = None  # Made optional; will be generated if missing
     url: str
