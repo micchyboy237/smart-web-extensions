@@ -225,6 +225,7 @@ def facets_codes(
     completion_filter: str = Query("all", pattern="^(all|complete|incomplete)$"),
     min_complete: Optional[int] = Query(None, ge=0),
     max_complete: Optional[int] = Query(None, ge=0),
+    min_count: Optional[int] = Query(None, ge=1),
 ):
     from db import pool
 
@@ -251,25 +252,41 @@ def facets_codes(
     # 1. Handle completion_filter (filters groups, not rows)
     if completion_filter == "complete":
         having_clauses.append(
-            "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NOT NULL AND COALESCE(NULLIF(details, ''), NULL) IS NOT NULL AND release_date IS NOT NULL AND genres IS NOT NULL AND cardinality(genres) > 0 THEN 1 ELSE 0 END) > 0"
+            "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NOT NULL "
+            "AND COALESCE(NULLIF(details, ''), NULL) IS NOT NULL "
+            "AND release_date IS NOT NULL "
+            "AND genres IS NOT NULL AND cardinality(genres) > 0 THEN 1 ELSE 0 END) > 0"
         )
     elif completion_filter == "incomplete":
         having_clauses.append(
-            "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NULL OR COALESCE(NULLIF(details, ''), NULL) IS NULL OR release_date IS NULL OR genres IS NULL OR cardinality(genres) = 0 THEN 1 ELSE 0 END) > 0"
+            "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NULL "
+            "OR COALESCE(NULLIF(details, ''), NULL) IS NULL "
+            "OR release_date IS NULL OR genres IS NULL OR cardinality(genres) = 0 THEN 1 ELSE 0 END) > 0"
         )
 
     # 2. Handle min/max complete
     if min_complete is not None:
         having_clauses.append(
-            "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NOT NULL AND COALESCE(NULLIF(details, ''), NULL) IS NOT NULL AND release_date IS NOT NULL AND genres IS NOT NULL AND cardinality(genres) > 0 THEN 1 ELSE 0 END) >= %(min_complete)s"
+            "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NOT NULL "
+            "AND COALESCE(NULLIF(details, ''), NULL) IS NOT NULL "
+            "AND release_date IS NOT NULL "
+            "AND genres IS NOT NULL AND cardinality(genres) > 0 THEN 1 ELSE 0 END) >= %(min_complete)s"
         )
         params["min_complete"] = min_complete
 
     if max_complete is not None:
         having_clauses.append(
-            "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NOT NULL AND COALESCE(NULLIF(details, ''), NULL) IS NOT NULL AND release_date IS NOT NULL AND genres IS NOT NULL AND cardinality(genres) > 0 THEN 1 ELSE 0 END) <= %(max_complete)s"
+            "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NOT NULL "
+            "AND COALESCE(NULLIF(details, ''), NULL) IS NOT NULL "
+            "AND release_date IS NOT NULL "
+            "AND genres IS NOT NULL AND cardinality(genres) > 0 THEN 1 ELSE 0 END) <= %(max_complete)s"
         )
         params["max_complete"] = max_complete
+
+    # 3. Handle min_count
+    if min_count is not None:
+        having_clauses.append("COUNT(*) >= %(min_count)s")
+        params["min_count"] = min_count
 
     final_query = base_query
     if having_clauses:
