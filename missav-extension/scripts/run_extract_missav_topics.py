@@ -35,8 +35,8 @@ def parse_args():
         "-d",
         "--n-docs",
         type=int,
-        default=100,
-        help="Number of documents to process (default: 100)",
+        default=None,
+        help="Number of documents to process (default: None, uses all representative docs)",
     )
     parser.add_argument(
         "-k",
