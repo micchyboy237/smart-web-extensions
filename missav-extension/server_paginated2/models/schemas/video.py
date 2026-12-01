@@ -95,7 +95,7 @@ class FacetsCodesResponse(BaseModel):
 
 
 class VideoIngestItem(BaseModel):
-    id: Optional[str] = None  # Made optional; will be generated if missing
+    id: Optional[str] = None
     url: str
     code: str
     episode: str
@@ -137,7 +137,8 @@ class DiscoverRequest(BaseModel):
 
 class GroupedSearchRequest(BaseModel):
     query: Optional[str] = None
-    video_id: Optional[str] = None
+    seed_video_id: Optional[str] = None  # Renamed from video_id
+    video_ids: Optional[List[str]] = None
     code: GenreCodeInput = None
     genre: GenreCodeInput = None
     genres_mode: Literal["any", "all"] = "any"

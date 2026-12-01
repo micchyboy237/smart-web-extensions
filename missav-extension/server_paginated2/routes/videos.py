@@ -117,6 +117,7 @@ def ingest(req: IngestRequest) -> IngestResponse:
 @router.get("/search_grouped", response_model=GroupedSearchResponse)
 def search_grouped(
     query: Optional[str] = Query(None, min_length=1),
+    video_ids: Annotated[Optional[List[str]], Query()] = None,  # Added param
     code: Annotated[Optional[List[str]], Query()] = None,
     genre: Annotated[Optional[List[str]], Query()] = None,
     genres_mode: Literal["any", "all"] = "any",
@@ -131,8 +132,10 @@ def search_grouped(
 ):
     if query is None and min_similarity is not None:
         raise HTTPException(400, "min_similarity requires a query")
+
     req = GroupedSearchRequest(
         query=query,
+        video_ids=video_ids,  # Pass video_ids
         code=code,
         genre=genre,
         genres_mode=genres_mode,
@@ -165,7 +168,7 @@ def similar_grouped(
     diversity: float = Query(0.0, ge=0.0, le=1.0),
 ):
     req = GroupedSearchRequest(
-        video_id=video_id,
+        seed_video_id=video_id,
         code=code,
         genre=genre,
         genres_mode=genres_mode,
@@ -176,15 +179,12 @@ def similar_grouped(
         diversity=diversity,
         fetch_k=fetch_k,
     )
-    # Pass video_id string instead of pre-fetched embedding
     return grouped_search_core(
         tag="similar_grouped",
         req=req,
         emb=None,
         limit=limit,
         cursor=cursor,
-        # We don't know the exclude_group yet, so we pass None.
-        # The service will resolve it.
         exclude_group=None,
     )
 
@@ -229,7 +229,6 @@ def facets_codes(
 ):
     from db import pool
 
-    # Base query calculates stats for ALL codes
     base_query = """
         SELECT 
             code, 
@@ -245,11 +244,8 @@ def facets_codes(
         WHERE code IS NOT NULL 
         GROUP BY code
     """
-
     having_clauses = []
     params = {}
-
-    # 1. Handle completion_filter (filters groups, not rows)
     if completion_filter == "complete":
         having_clauses.append(
             "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NOT NULL "
@@ -263,8 +259,6 @@ def facets_codes(
             "OR COALESCE(NULLIF(details, ''), NULL) IS NULL "
             "OR release_date IS NULL OR genres IS NULL OR cardinality(genres) = 0 THEN 1 ELSE 0 END) > 0"
         )
-
-    # 2. Handle min/max complete
     if min_complete is not None:
         having_clauses.append(
             "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NOT NULL "
@@ -273,7 +267,6 @@ def facets_codes(
             "AND genres IS NOT NULL AND cardinality(genres) > 0 THEN 1 ELSE 0 END) >= %(min_complete)s"
         )
         params["min_complete"] = min_complete
-
     if max_complete is not None:
         having_clauses.append(
             "SUM(CASE WHEN COALESCE(NULLIF(title, ''), NULL) IS NOT NULL "
@@ -282,21 +275,15 @@ def facets_codes(
             "AND genres IS NOT NULL AND cardinality(genres) > 0 THEN 1 ELSE 0 END) <= %(max_complete)s"
         )
         params["max_complete"] = max_complete
-
-    # 3. Handle min_count
     if min_count is not None:
         having_clauses.append("COUNT(*) >= %(min_count)s")
         params["min_count"] = min_count
-
     final_query = base_query
     if having_clauses:
         final_query += " HAVING " + " AND ".join(having_clauses)
-
     final_query += " ORDER BY count DESC"
-
     with pool.connection() as conn:
         rows = conn.execute(final_query, params).fetchall()
-
         result_codes = []
         for r in rows:
             completed = r["completed"]
@@ -309,7 +296,6 @@ def facets_codes(
                     "incomplete": total - completed,
                 }
             )
-
         return {"code_count": len(result_codes), "codes": result_codes}
 
 

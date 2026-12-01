@@ -140,9 +140,16 @@ def normalize_episode(episode: str) -> str:
 def grouped_fingerprint(req: GroupedSearchRequest) -> str:
     genre_list = normalize_list_input(req.genre)
     code_list = normalize_list_input(req.code)
+
+    # Normalize video_ids for consistent hashing (sort them if present)
+    video_ids_str = None
+    if req.video_ids:
+        video_ids_str = sorted(req.video_ids)
+
     parts = [
         req.query or "",
-        req.video_id or "",
+        req.seed_video_id or "",  # Fixed: Changed from req.video_id
+        video_ids_str,  # Added: Include video_ids in fingerprint
         sorted(genre_list) if genre_list else None,
         req.genres_mode,
         sorted(code_list) if code_list else None,

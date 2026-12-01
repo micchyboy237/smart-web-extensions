@@ -233,7 +233,8 @@ def similar_video(req: SimilarRequest) -> SearchResponse:
     # Changed to lookup by video_id since it's now unique
     with pool.connection() as conn:
         src = conn.execute(
-            "SELECT embedding FROM public.videos WHERE video_id = %s", (req.video_id,)
+            "SELECT embedding FROM public.videos WHERE video_id = %s",
+            (req.seed_video_id,),
         ).fetchone()
     raw_emb = src["embedding"] if src else None
     if not src or raw_emb is None:
@@ -262,7 +263,7 @@ def similar_video(req: SimilarRequest) -> SearchResponse:
         sort_key, last_id = decode_cursor(req.cursor, fp)
     params: dict = {"emb": emb, "limit": req.limit + 1}
     conds: List[str] = ["video_id <> %(src)s"]
-    params["src"] = req.video_id
+    params["src"] = req.seed_video_id
     apply_filters(synthetic, params, conds)
     distance_sql = "(embedding <=> %(emb)s::vector)"
     order_clause, _ = build_order_clause(req.sort, req.order, distance_sql=distance_sql)
@@ -806,11 +807,11 @@ def grouped_search_core(
     t0 = time.perf_counter()
 
     # If emb is not provided but video_id is, resolve it here
-    if emb is None and req.video_id:
+    if emb is None and req.seed_video_id:
         with pool.connection() as conn:
             src = conn.execute(
                 "SELECT embedding, code, episode FROM public.videos WHERE video_id = %s",
-                (req.video_id,),
+                (req.seed_video_id,),
             ).fetchone()
 
         if not src or src["embedding"] is None:

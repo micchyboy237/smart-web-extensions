@@ -211,18 +211,6 @@ function app() {
         this._pauseCurrentPreview();
         if (key) this.$nextTick(() => this._playPreview(key));
       });
-
-      // Watch topic search query for debounced search
-      this.$watch("topics.searchQuery", (val) => {
-        clearTimeout(this._topicDeb);
-        this._topicDeb = setTimeout(() => {
-          if (val.trim()) {
-            this.fetchTopicSearch();
-          } else if (val === "") {
-            this.topics.searchResults = [];
-          }
-        }, 600);
-      });
     },
 
     refreshIcons() {
@@ -394,18 +382,6 @@ function app() {
     },
 
     // ── Actions ──
-    onQueryInput() {
-      clearTimeout(this._deb);
-      this._deb = setTimeout(() => {
-        if (this.mode === "topics") {
-          return;
-        }
-        if (this.query.trim()) {
-          this.doSearch();
-        }
-      }, 400);
-    },
-
     doSearch() {
       const q = this.query.trim();
       this.mode = "search";

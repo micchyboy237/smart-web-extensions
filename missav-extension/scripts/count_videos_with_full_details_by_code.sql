@@ -1,25 +1,27 @@
--- Count videos with full details, grouped by code.
--- "Full details" = details IS NOT NULL, release_date IS NOT NULL, and
--- genres IS NOT NULL (with at least one genre).
--- Matches the `completion_filter=complete` definition in serve_missav.py.
+WITH params AS (
+    SELECT ARRAY['sprd', 'juq']::text[] AS codes
+)
 SELECT
-    code,
+    v.code,
     COUNT(*) FILTER (
-        WHERE details IS NOT NULL
-          AND release_date IS NOT NULL
-          AND genres IS NOT NULL
-          AND cardinality(genres) > 0
+        WHERE v.details IS NOT NULL
+          AND v.release_date IS NOT NULL
+          AND v.genres IS NOT NULL
+          AND cardinality(v.genres) > 0
     ) AS with_full_details,
     COUNT(*) AS total_videos,
     ROUND(
         100.0 * COUNT(*) FILTER (
-            WHERE details IS NOT NULL
-              AND release_date IS NOT NULL
-              AND genres IS NOT NULL
-              AND cardinality(genres) > 0
+            WHERE v.details IS NOT NULL
+              AND v.release_date IS NOT NULL
+              AND v.genres IS NOT NULL
+              AND cardinality(v.genres) > 0
         )
         / NULLIF(COUNT(*), 0),
         2
     ) AS pct_with_full_details
-FROM public.videos
-WHERE code IN ('sprd', 'juq') GROUP BY code ORDER BY code;
+FROM public.videos v
+CROSS JOIN params p
+WHERE v.code = ANY(p.codes)
+GROUP BY v.code, p.codes
+ORDER BY array_position(p.codes, v.code);
