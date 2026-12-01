@@ -40,17 +40,28 @@ function app() {
       completionFilter: "all",
     },
     diversity: "off",
+
+    // Code Autocomplete State
     codeInput: "",
     codeSuggestions: [],
     showCodeDropdown: false,
+    highlightedIndex: -1,
+
+    // Modal States
     genresModalOpen: false,
     codesModalOpen: false,
+    genreSearchQuery: "",
+    codeSearchQuery: "",
+
+    // Sorting
     genreSortBy: "count",
     genreSortOrder: "desc",
     codeSortBy: "count",
     codeSortOrder: "desc",
+
     facets: { genres: [], years: [], codes: [] },
     allGenres: [],
+
     detail: { open: false, loading: false, video: null },
     similarOf: null,
     toasts: [],
@@ -61,9 +72,8 @@ function app() {
       currentRun: null,
       loading: false,
       error: null,
-      searchQuery: "", // Separate search for topics
-      searchResults: [], // Store search results
-      searchExhausted: false, // For pagination if needed
+      searchQuery: "",
+      searchResults: [],
     },
 
     // ── preview state ──
@@ -80,21 +90,14 @@ function app() {
 
       window.addEventListener("popstate", () => {
         this.hydrateFromURL();
-        // Only refetch if NOT in topic mode
         if (this.mode !== "topics") {
           this.refetch();
         } else {
-          // If we are in topics, ensure we load the right view
           if (this.topics.currentRun && !this.topics.dashboard.length) {
-            // If we landed directly on a run via URL, fetch dashboard first then detail
-            this.fetchTopicDashboard().then(() => {
-              // Logic to re-open specific run if needed could go here
-            });
+            this.fetchTopicDashboard().then(() => {});
           } else if (!this.topics.searchQuery) {
-            // If no search query, show dashboard
             this.fetchTopicDashboard();
           } else {
-            // If there is a search query in state (from history?), perform search
             this.fetchTopicSearch();
           }
         }
@@ -118,12 +121,46 @@ function app() {
           else if (this.topics.currentRun) this.closeTopicDetail();
           else this.closeDetail();
         }
+
+        // Handle Autocomplete Keyboard Navigation
+        if (this.showCodeDropdown && this.codeSuggestions.length > 0) {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            this.highlightedIndex =
+              (this.highlightedIndex + 1) % this.codeSuggestions.length;
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            this.highlightedIndex =
+              (this.highlightedIndex - 1 + this.codeSuggestions.length) %
+              this.codeSuggestions.length;
+          } else if (e.key === "Enter") {
+            // If dropdown is open and item highlighted, select it
+            if (
+              this.highlightedIndex >= 0 &&
+              this.highlightedIndex < this.codeSuggestions.length
+            ) {
+              e.preventDefault();
+              this.addCodeChip(this.codeSuggestions[this.highlightedIndex]);
+            }
+            // Else if input matches a code exactly, add it
+            else if (this.codeInput.trim()) {
+              const exactMatch = this.facets.codes.find(
+                (c) =>
+                  c.code.toLowerCase() === this.codeInput.trim().toLowerCase(),
+              );
+              if (exactMatch) {
+                e.preventDefault();
+                this.addCodeChip(exactMatch);
+              }
+            }
+          }
+        }
+
         if (
           e.key === "/" &&
           !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)
         ) {
           e.preventDefault();
-          // Focus appropriate input based on mode
           if (this.mode === "topics") {
             this.$refs.topicSearchInput?.focus();
           } else {
@@ -136,7 +173,7 @@ function app() {
       const io = new IntersectionObserver(
         (entries) => {
           if (
-            this.mode !== "topics" && // Disable infinite scroll in topic mode for now, or implement if needed
+            this.mode !== "topics" &&
             entries[0].isIntersecting &&
             !this.exhausted &&
             !this.loading &&
@@ -182,12 +219,6 @@ function app() {
           if (val.trim()) {
             this.fetchTopicSearch();
           } else if (val === "") {
-            // Optional: Clear results or go back to dashboard?
-            // Let's keep results until user clears or navigates away,
-            // or we could switch back to dashboard.
-            // For now, let's just clear results if empty to show dashboard logic if we wanted,
-            // but usually empty search shows nothing or dashboard.
-            // Let's stick to: if empty, don't auto-fetch dashboard, just clear results.
             this.topics.searchResults = [];
           }
         }, 600);
@@ -277,32 +308,41 @@ function app() {
     hydrateFromURL() {
       const p = new URLSearchParams(location.search);
       const urlMode = p.get("mode");
-      const hasQ = !!p.get("q");
 
+      // Handle Topic Mode
       if (urlMode === "topics") {
         this.mode = "topics";
         const runId = p.get("run");
-        const topicQ = p.get("tq"); // Topic Query param
-
+        const topicQ = p.get("tq");
         if (topicQ) {
           this.topics.searchQuery = topicQ;
           this.topics.currentRun = null;
         } else if (runId) {
-          // We will handle opening the run in boot/fetch logic to avoid race conditions
-          this.topics.currentRun = { run: { id: runId } }; // Placeholder to trigger UI
+          this.topics.currentRun = { run: { id: runId } };
           this.topics.searchQuery = "";
         } else {
           this.topics.currentRun = null;
           this.topics.searchQuery = "";
         }
-      } else {
+      }
+      // Handle Similar Mode
+      else if (urlMode === "similar") {
+        this.mode = "similar";
+        this.similarOf = p.get("sim") || null;
+        this.query = ""; // Clear query input as it's not a text search
+        this.lastQuery = "";
+      }
+      // Default Search/Browse
+      else {
         this.mode = "search";
         this.query = p.get("q") || "";
         this.lastQuery = this.query;
+        this.similarOf = null;
         this.topics.currentRun = null;
         this.topics.searchQuery = "";
       }
 
+      // Load common filters
       this.filters.code = p.get("code") || "";
       this.filters.from = p.get("from") || "";
       this.filters.to = p.get("to") || "";
@@ -311,7 +351,7 @@ function app() {
       const cf = p.get("cf");
       this.filters.completionFilter =
         cf === "complete" || cf === "incomplete" ? cf : "all";
-      this.similarOf = p.get("sim") || null;
+
       const div = p.get("div");
       this.diversity = div && div in DIVERSITY_LEVELS ? div : "off";
     },
@@ -358,7 +398,6 @@ function app() {
       clearTimeout(this._deb);
       this._deb = setTimeout(() => {
         if (this.mode === "topics") {
-          // Handle topic search if implemented later
           return;
         }
         if (this.query.trim()) {
@@ -377,14 +416,27 @@ function app() {
     },
 
     toggleTopicMode() {
-      this.mode = "topics";
-      this.topics.currentRun = null;
-      // Don't clear search query immediately, let UI decide
-      this.syncURL(true);
-      if (this.topics.searchQuery) {
-        this.fetchTopicSearch();
+      if (this.mode === "topics") {
+        // Toggle back to search
+        this.mode = "search";
+        this.topics.currentRun = null;
+        this.topics.searchQuery = "";
+        this.topics.searchResults = [];
+        // Restore query if it existed before? Or just empty.
+        // Let's keep lastQuery if available, otherwise empty
+        if (!this.lastQuery && this.query) this.lastQuery = this.query;
+        this.syncURL(true);
+        this.refetch();
       } else {
-        this.fetchTopicDashboard();
+        // Toggle to topics
+        this.mode = "topics";
+        this.topics.currentRun = null;
+        this.syncURL(true);
+        if (this.topics.searchQuery) {
+          this.fetchTopicSearch();
+        } else {
+          this.fetchTopicDashboard();
+        }
       }
     },
 
@@ -396,12 +448,13 @@ function app() {
     },
 
     findSimilar(id) {
-      clearTimeout(this._deb);
-      this.closeDetail();
-      this.mode = "similar";
-      this.similarOf = id;
-      this.syncURL(true);
-      this.refetch();
+      // Open in new tab
+      const p = new URLSearchParams(location.search);
+      p.set("mode", "similar");
+      p.set("sim", id);
+      // Keep other filters
+      const url = `${location.pathname}?${p}`;
+      window.open(url, "_blank");
     },
 
     goBack() {
@@ -412,22 +465,43 @@ function app() {
     onCodeInputFocus() {
       this.showCodeDropdown = true;
       this.updateCodeSuggestions();
+      if (this.codeSuggestions.length > 0) {
+        this.highlightedIndex = 0;
+      } else {
+        this.highlightedIndex = -1;
+      }
     },
+
     onCodeInputBlur() {
       setTimeout(() => {
         this.showCodeDropdown = false;
+        this.highlightedIndex = -1;
       }, 200);
     },
+
     updateCodeSuggestions() {
-      const input = this.codeInput.toLowerCase();
-      if (!input) {
-        this.codeSuggestions = this.facets.codes.slice(0, 10);
-      } else {
-        this.codeSuggestions = this.facets.codes
-          .filter((c) => c.code.toLowerCase().includes(input))
-          .slice(0, 10);
+      const input = this.codeInput.toLowerCase().trim();
+      const currentCodes = this._currentCodes();
+
+      let filtered = this.facets.codes;
+
+      // Filter by input
+      if (input) {
+        filtered = filtered.filter((c) => c.code.toLowerCase().includes(input));
+      }
+
+      // Remove already selected codes
+      filtered = filtered.filter((c) => !currentCodes.includes(c.code));
+
+      this.codeSuggestions = filtered.slice(0, 10);
+
+      if (this.codeSuggestions.length === 0) {
+        this.highlightedIndex = -1;
+      } else if (this.highlightedIndex >= this.codeSuggestions.length) {
+        this.highlightedIndex = this.codeSuggestions.length - 1;
       }
     },
+
     _currentCodes() {
       return this.filters.code
         ? this.filters.code
@@ -436,6 +510,7 @@ function app() {
             .filter(Boolean)
         : [];
     },
+
     addCodeChip(codeObj) {
       const code = codeObj.code;
       const currentCodes = this._currentCodes();
@@ -445,9 +520,11 @@ function app() {
       }
       this.codeInput = "";
       this.showCodeDropdown = false;
+      this.highlightedIndex = -1;
       this.syncURL();
       if (this.mode !== "topics") this.refetch();
     },
+
     removeCodeChip(code) {
       this.filters.code = this._currentCodes()
         .filter((c) => c !== code)
@@ -455,6 +532,7 @@ function app() {
       this.syncURL();
       if (this.mode !== "topics") this.refetch();
     },
+
     toggleGenre(name) {
       const i = this.filters.genres.indexOf(name);
       if (i >= 0) this.filters.genres.splice(i, 1);
@@ -462,6 +540,7 @@ function app() {
       this.syncURL();
       if (this.mode !== "topics") this.refetch();
     },
+
     setCompletionFilter(val) {
       this.filters.completionFilter = val;
       this.syncURL();
@@ -470,12 +549,14 @@ function app() {
         this.fetchFacets();
       }
     },
+
     pickYear(year) {
       this.filters.from = `${year}-01-01`;
       this.filters.to = `${year}-12-31`;
       this.syncURL();
       if (this.mode !== "topics") this.refetch();
     },
+
     clearFilters() {
       this.filters = {
         code: "",
@@ -489,6 +570,7 @@ function app() {
       this.syncURL();
       if (this.mode !== "topics") this.refetch();
     },
+
     recentYears() {
       return this.facets.years
         .filter((y) => y.year >= 2000)
@@ -498,7 +580,11 @@ function app() {
 
     // Sorting
     get sortedAllGenres() {
-      const genres = [...this.allGenres];
+      let genres = [...this.allGenres];
+      if (this.genreSearchQuery) {
+        const q = this.genreSearchQuery.toLowerCase();
+        genres = genres.filter((g) => g.name.toLowerCase().includes(q));
+      }
       if (this.genreSortBy === "name") {
         genres.sort((a, b) => a.name.localeCompare(b.name));
         return this.genreSortOrder === "desc" ? genres.reverse() : genres;
@@ -506,6 +592,7 @@ function app() {
       genres.sort((a, b) => b.count - a.count);
       return this.genreSortOrder === "asc" ? genres.reverse() : genres;
     },
+
     toggleGenreSort(by) {
       if (this.genreSortBy === by)
         this.genreSortOrder = this.genreSortOrder === "asc" ? "desc" : "asc";
@@ -514,8 +601,13 @@ function app() {
         this.genreSortOrder = by === "count" ? "desc" : "asc";
       }
     },
+
     get sortedAllCodes() {
-      const codes = [...this.facets.codes];
+      let codes = [...this.facets.codes];
+      if (this.codeSearchQuery) {
+        const q = this.codeSearchQuery.toLowerCase();
+        codes = codes.filter((c) => c.code.toLowerCase().includes(q));
+      }
       if (this.codeSortBy === "name") {
         codes.sort((a, b) => a.code.localeCompare(b.code));
         return this.codeSortOrder === "desc" ? codes.reverse() : codes;
@@ -523,6 +615,7 @@ function app() {
       codes.sort((a, b) => b.count - a.count);
       return this.codeSortOrder === "asc" ? codes.reverse() : codes;
     },
+
     toggleCodeSort(by) {
       if (this.codeSortBy === by)
         this.codeSortOrder = this.codeSortOrder === "asc" ? "desc" : "asc";
@@ -540,9 +633,11 @@ function app() {
       this.exhausted = false;
       this.fetchPage({ reset: true });
     },
+
     loadMore() {
       if (!this.exhausted && !this.loading) this.fetchPage();
     },
+
     async fetchPage({ reset = false } = {}) {
       this.loading = true;
       const gen = ++this._gen;
@@ -596,7 +691,6 @@ function app() {
         if (!res.ok) throw new Error("Failed to load dashboard");
         const data = await res.json();
         this.topics.dashboard = data.codes || [];
-        // If we had a run ID in URL, open it now
         const p = new URLSearchParams(location.search);
         const runId = p.get("run");
         if (runId) {
@@ -611,23 +705,33 @@ function app() {
 
     async fetchTopicSearch() {
       if (!this.topics.searchQuery.trim()) return;
-
       this.topics.loading = true;
       this.topics.error = null;
-      this.topics.currentRun = null; // Ensure we are not in detail view
+      this.topics.currentRun = null;
 
       try {
         const params = new URLSearchParams({
           query: this.topics.searchQuery,
-          limit: 20, // Initial limit
+          limit: 20,
           min_topic_score: 0.0,
           use_ngram_fusion: true,
           require_word_match: true,
         });
 
+        // Pass sidebar filters
+        if (this.filters.code) {
+          this._currentCodes().forEach((c) => params.append("code", c));
+        }
+        if (this.filters.genres.length) {
+          this.filters.genres.forEach((g) => params.append("genre", g));
+          params.set("genres_mode", this.filters.genresMode);
+        }
+        if (this.filters.completionFilter !== "all") {
+          params.set("completion_filter", this.filters.completionFilter);
+        }
+
         const res = await fetch(`${API}/topics/search?${params}`);
         if (!res.ok) throw new Error("Failed to search topics");
-
         const data = await res.json();
         this.topics.searchResults = data;
         this.syncURL(true);
@@ -645,7 +749,7 @@ function app() {
         const res = await fetch(`${API}/topics/runs/${runId}`);
         if (!res.ok) throw new Error("Failed to load topic details");
         this.topics.currentRun = await res.json();
-        this.syncURL(true); // Persist run ID
+        this.syncURL(true);
       } catch (e) {
         this.toast("error", e.message);
       } finally {
@@ -655,9 +759,8 @@ function app() {
 
     closeTopicDetail() {
       this.topics.currentRun = null;
-      // If we have a search query, stay in search results, otherwise go to dashboard
       if (!this.topics.searchQuery) {
-        // Optionally refetch dashboard if needed, but usually it's cached
+        // Stay in dashboard
       }
       this.syncURL(true);
     },
@@ -666,6 +769,24 @@ function app() {
       this.topics.searchQuery = "";
       this.topics.searchResults = [];
       this.fetchTopicDashboard();
+    },
+
+    // Helper to generate URL for "Show All" in topics
+    getShowAllUrl(code, topicName) {
+      const p = new URLSearchParams(location.search);
+      p.set("mode", "search");
+      p.set("q", topicName || "");
+      p.set("code", code);
+      // Include other active filters
+      if (this.filters.genres.length)
+        p.set("genres", this.filters.genres.join(","));
+      if (this.filters.genresMode !== "any")
+        p.set("gmode", this.filters.genresMode);
+      if (this.filters.completionFilter !== "all")
+        p.set("cf", this.filters.completionFilter);
+      if (this.filters.from) p.set("from", this.filters.from);
+      if (this.filters.to) p.set("to", this.filters.to);
+      return `${location.pathname}?${p}`;
     },
 
     // ── Shared Filter Helpers ──
@@ -681,16 +802,19 @@ function app() {
         ),
       ];
     },
+
     _isoFrom() {
       return this.filters.from
         ? new Date(this.filters.from + "T00:00:00Z").toISOString()
         : null;
     },
+
     _isoTo() {
       return this.filters.to
         ? new Date(this.filters.to + "T23:59:59Z").toISOString()
         : null;
     },
+
     buildParams(reset) {
       if (this.mode === "similar") {
         const p = new URLSearchParams();
@@ -714,6 +838,8 @@ function app() {
           method: "GET",
         };
       }
+
+      // Standard Search Logic
       const p = new URLSearchParams();
       if (this.lastQuery) p.set("query", this.lastQuery);
       p.set("limit", String(PAGE_SIZE));
@@ -731,23 +857,34 @@ function app() {
       if (div > 0) p.set("diversity", String(div));
       return { kind: "grouped", path: `/search_grouped?${p}`, method: "GET" };
     },
+
     async fetchFacets() {
       try {
         let qs = "";
         if (this.filters.completionFilter !== "all")
           qs = `?completion_filter=${this.filters.completionFilter}`;
+
         const r = await fetch(`${API}/facets${qs}`);
         const data = await r.json();
-        this.facets.genres = data.genres;
-        this.facets.years = data.years;
+
+        // Filter facets with count < 10
+        this.facets.genres = (data.genres || []).filter((g) => g.count >= 10);
+        this.facets.years = data.years || [];
+
         const genresRes = await fetch(`${API}/facets/genres${qs}`);
         const genresData = await genresRes.json();
-        this.allGenres = genresData.genres || [];
+        this.allGenres = (genresData.genres || []).filter((g) => g.count >= 10);
+
         const codesRes = await fetch(`${API}/facets/codes${qs}`);
         const codesData = await codesRes.json();
-        this.facets.codes = codesData.codes || [];
+        this.facets.codes = (codesData.codes || []).filter(
+          (c) => c.count >= 10,
+        );
+
         this.codeSuggestions = this.facets.codes.slice(0, 10);
-      } catch {}
+      } catch (e) {
+        console.error("Failed to fetch facets", e);
+      }
     },
 
     // ── Detail Modal ──
@@ -766,9 +903,11 @@ function app() {
         this.$nextTick(() => this.refreshIcons());
       }
     },
+
     closeDetail() {
       this.detail = { open: false, loading: false, video: null };
     },
+
     toast(type, msg) {
       const id = Math.random().toString(36).slice(2);
       this.toasts.push({ id, type, msg });
@@ -777,6 +916,7 @@ function app() {
       }, 4000);
       this.$nextTick(() => this.refreshIcons());
     },
+
     formatCount,
   };
 }

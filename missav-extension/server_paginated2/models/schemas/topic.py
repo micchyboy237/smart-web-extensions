@@ -34,12 +34,17 @@ class TopicSearchRequest(BaseModel):
 
 class SaveTopicsRequest(BaseModel):
     code: Union[str, List[str]] = Field(
-        "juc", description="One code or a list of codes"
+        "juc", description="One code or a list of codes to extract topics from"
     )
-    n_topics: int = Field(5, ge=1)
-    n_docs: int = Field(100, ge=1)
-    top_k: int = Field(10, ge=1)
-    no_llm: bool = Field(False)
+    n_topics: int = Field(5, ge=1, description="Number of topics to extract")
+    n_docs: int | None = Field(
+        None,
+        description="Number of documents to process. If None, processes all available documents",
+    )
+    top_k: int = Field(10, ge=1, description="Number of top words per topic")
+    no_llm: bool = Field(
+        False, description="Disable LLM-based topic naming (use default keyword names)"
+    )
 
     @field_validator("code", mode="before")
     @classmethod

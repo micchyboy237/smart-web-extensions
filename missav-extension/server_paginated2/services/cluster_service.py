@@ -62,7 +62,6 @@ def fetch_clustered_candidates(req, limit: int) -> List[VideoRowTD]:
     from services.video_service import apply_filters
 
     apply_filters(req, params, conds)
-
     if req.query is not None:
         emb = to_float_list(
             embed(
@@ -89,7 +88,6 @@ def fetch_clustered_candidates(req, limit: int) -> List[VideoRowTD]:
                 conn.execute(f"SET LOCAL hnsw.iterative_scan = {ITERATIVE_SCAN_MODE}")
                 conn.execute(f"SET LOCAL hnsw.max_scan_tuples = {int(MAX_SCAN_TUPLES)}")
             return conn.execute(sql, params).fetchall()
-
     where_sql = " AND ".join(conds)
     if req.candidate_source == "random":
         order_sql = "ORDER BY random()"
@@ -97,7 +95,6 @@ def fetch_clustered_candidates(req, limit: int) -> List[VideoRowTD]:
         order_sql = (
             "ORDER BY release_date DESC NULLS LAST, created_at DESC NULLS LAST, id ASC"
         )
-
     sql = f"""
         SELECT id, title, details, url, code, episode, release_date, genres,
                thumbnail, preview, embedding, NULL::float8 AS distance
@@ -108,7 +105,6 @@ def fetch_clustered_candidates(req, limit: int) -> List[VideoRowTD]:
 
 
 def search_clustered(req):
-    # Returns ClusteredSearchResponse (Pydantic)
     from models.schemas.cluster import ClusteredSearchResponse, ClusterItem
 
     from services.video_service import row_to_item
@@ -120,7 +116,6 @@ def search_clustered(req):
     except Exception as e:
         logger.error("search_clustered DB error: %s", e)
         raise HTTPException(500, f"Search failed: {e}")
-
     if not rows:
         return ClusteredSearchResponse(
             query=req.query or "",
@@ -132,7 +127,6 @@ def search_clustered(req):
             clusters=[],
             took_ms=(time.perf_counter() - t0) * 1000,
         )
-
     matrix = np.asarray([to_float_list(r["embedding"]) for r in rows], dtype=np.float32)
     texts = [f"{r['id']}" for r in rows]
     clusterer = TextsClusterer(
@@ -144,7 +138,6 @@ def search_clustered(req):
     )
     analysis = clusterer.get_detailed_analysis()
     summary = clusterer.get_summary(analysis)
-
     by_id: Dict[str, VideoRowTD] = {r["id"]: r for r in rows}
     clusters: List[ClusterItem] = []
     for cluster_name, info in analysis.items():
@@ -165,13 +158,11 @@ def search_clustered(req):
             item.distance_to_centroid = float(dist)
             item.silhouette = float(sil)
             items.append(item)
-
         centroid_sim = None
         if req.query is not None and items:
             sims = [it.similarity for it in items if it.similarity is not None]
             if sims:
                 centroid_sim = float(np.mean(sims))
-
         detail = summary["cluster_details"].get(cluster_name, {})
         clusters.append(
             ClusterItem(
@@ -186,7 +177,6 @@ def search_clustered(req):
                 items=items,
             )
         )
-
     clusters.sort(key=lambda c: (c.is_noise, -((c.consistency_score or 0.0) * c.size)))
     took = (time.perf_counter() - t0) * 1000
     return ClusteredSearchResponse(
@@ -207,20 +197,15 @@ def map_results_to_db_format(
 ) -> Tuple[List[TopicDataTD], List[AssignmentDataTD]]:
     topics_data: List[TopicDataTD] = []
     assignments_data: List[AssignmentDataTD] = []
-
     rep_by_topic = {
         item["topic_id"]: item for item in results.get("representative_topics", [])
     }
     topic_names = [str(name) for name in results["model"].topic_names]
-
-    # Get corpus records to map indices back to video_ids
     corpus_records = results.get("corpus_records", [])
-
     for topic in results.get("topics", []):
         topic_id = topic["topic_id"]
         rep_info = rep_by_topic.get(topic_id, {})
         topic_text = f"{topic_names[topic_id] if topic_id < len(topic_names) else ''} {' '.join([w['word'] for w in topic['words'][:keyword_count_for_embed]])}"
-
         try:
             topic_emb = embed(
                 topic_text,
@@ -230,20 +215,16 @@ def map_results_to_db_format(
             )
         except Exception:
             topic_emb = None
-
         words = [
             {"word": w["word"], "score": w["score"], "rank": i}
             for i, w in enumerate(topic["words"])
         ]
-
-        # Map representative docs to include video_id
         rep_docs = []
         for doc in rep_info.get("documents", []):
             idx = doc.get("index")
             vid = ""
             if idx is not None and idx < len(corpus_records):
                 vid = corpus_records[idx].get("video_id", "")
-
             rep_docs.append(
                 {
                     "content": doc["content"],
@@ -251,7 +232,6 @@ def map_results_to_db_format(
                     "video_id": vid,
                 }
             )
-
         topics_data.append(
             {
                 "topic_id": topic_id,
@@ -262,14 +242,12 @@ def map_results_to_db_format(
                 "embedding": topic_emb,
             }
         )
-
     corpus = results.get("corpus", [])
     for assignment in results.get("document_topics", []):
         idx = assignment["index"]
         vid = ""
         if idx < len(corpus_records):
             vid = corpus_records[idx].get("video_id", "")
-
         assignments_data.append(
             {
                 "source_index": idx,
@@ -284,7 +262,11 @@ def map_results_to_db_format(
 
 
 def save_topics(
-    code: str, n_topics: int, n_docs: int, top_k: int, no_llm: bool
+    code: str,
+    n_topics: int = 5,
+    n_docs: int | None = None,
+    top_k: int = 10,
+    no_llm: bool = False,
 ) -> CodeDashboardSummary:
     t0 = time.perf_counter()
     run_id = str(uuid.uuid4())
@@ -298,12 +280,10 @@ def save_topics(
             representative_top_k=None,
         )
         topics_data, assignments_data = map_results_to_db_format(results)
-
         model_config = {
             "vectorizer": "NounPhraseCountVectorizer",
             "encoder": "LlamaCppEncoder",
         }
-
         with pool.connection() as conn:
             conn.execute(
                 "INSERT INTO public.topic_runs (id, code, n_topics, n_docs, top_k, no_llm, model_params) VALUES (%s, %s, %s, %s, %s, %s, %s)",
@@ -317,7 +297,6 @@ def save_topics(
                     json.dumps(model_config),
                 ),
             )
-
             for topic in topics_data:
                 topic_uuid = str(uuid.uuid4())
                 conn.execute(
@@ -331,7 +310,6 @@ def save_topics(
                         topic["embedding"],
                     ),
                 )
-
                 for word in topic["words"]:
                     conn.execute(
                         "INSERT INTO public.topic_words (id, topic_id, word, score, rank) VALUES (%s, %s, %s, %s, %s)",
@@ -343,8 +321,6 @@ def save_topics(
                             word["rank"],
                         ),
                     )
-
-                # Updated INSERT for representative docs to include video_id
                 for doc in topic["representative_docs"]:
                     conn.execute(
                         "INSERT INTO public.topic_representative_docs (id, topic_id, content, membership_score, video_id) VALUES (%s, %s, %s, %s, %s)",
@@ -356,8 +332,6 @@ def save_topics(
                             doc["video_id"],
                         ),
                     )
-
-            # Updated INSERT for assignments to include video_id
             for assignment in assignments_data:
                 conn.execute(
                     "INSERT INTO public.document_topic_assignments (id, run_id, source_index, video_id, topic_id, topic_name, scores, content) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
@@ -372,10 +346,7 @@ def save_topics(
                         assignment["content"],
                     ),
                 )
-
             conn.commit()
-
-            # ... [Summary retrieval logic remains unchanged] ...
             summary_row = conn.execute(
                 """
                 WITH latest_run AS (SELECT id, code, n_topics, n_docs, created_at FROM public.topic_runs WHERE id = %s),
@@ -389,10 +360,8 @@ def save_topics(
                 """,
                 (run_id,),
             ).fetchone()
-
             if not summary_row:
                 raise Exception("Failed to retrieve summary after save")
-
             top_words_raw = summary_row["top_topic_words"]
             if isinstance(top_words_raw, str):
                 top_words = json.loads(top_words_raw)
@@ -400,7 +369,6 @@ def save_topics(
                 top_words = []
             else:
                 top_words = top_words_raw
-
             return CodeDashboardSummary(
                 code=summary_row["code"],
                 run_id=str(summary_row["run_id"]),
@@ -411,29 +379,30 @@ def save_topics(
                 top_topic_rep_count=summary_row["top_topic_rep_count"],
                 top_topic_words=top_words,
             )
-
     except Exception as e:
         logger.error("Failed to save topics: %s", e)
         raise HTTPException(500, f"Failed to save topics: {e}")
 
 
 def save_topics_batch(
-    codes: List[str], n_topics: int, n_docs: int, top_k: int, no_llm: bool
+    codes: List[str],
+    n_topics: int = 5,
+    n_docs: int | None = None,
+    top_k: int = 10,
+    no_llm: bool = False,
 ) -> BatchSaveTopicsResponse:
     t0 = time.perf_counter()
     results: List[CodeDashboardSummary] = []
     failed: List[SaveTopicsFailure] = []
     logger.info("Batch save_topics started: %d codes=%s", len(codes), codes)
-
     for i, code in enumerate(codes, start=1):
         logger.info("[%d/%d] Saving topics for code=%r", i, len(codes), code)
         try:
             results.append(save_topics(code, n_topics, n_docs, top_k, no_llm))
             logger.info("[%d/%d] code=%r saved", i, len(codes), code)
-        except HTTPException as e:  # save_topics wraps all errors in HTTPException
+        except HTTPException as e:
             logger.error("[%d/%d] code=%r failed: %s", i, len(codes), code, e.detail)
             failed.append(SaveTopicsFailure(code=code, error=str(e.detail)))
-
     took = (time.perf_counter() - t0) * 1000
     logger.info(
         "Batch save_topics done: ok=%d failed=%d in %.1fms",
@@ -483,7 +452,6 @@ def get_topic_run_detail(run_id: str) -> TopicRunDetailTD:
             ).fetchone()
             if not run_row:
                 raise HTTPException(404, "Topic run not found")
-
             run_data: RunMetadataTD = {
                 "id": str(run_row["id"]),
                 "code": run_row["code"],
@@ -493,23 +461,17 @@ def get_topic_run_detail(run_id: str) -> TopicRunDetailTD:
                 "no_llm": run_row["no_llm"],
                 "created_at": run_row["created_at"],
             }
-
             topics_rows = conn.execute(
                 "SELECT id, topic_id, name, representative_doc_count FROM public.topics WHERE run_id = %s ORDER BY topic_id ASC",
                 (run_id,),
             ).fetchall()
-
             topics_list: List[TopicSummaryTD] = []
             for t in topics_rows:
                 topic_uuid = str(t["id"])
-
-                # Fetch words
                 words_rows = conn.execute(
                     "SELECT word, score, rank FROM public.topic_words WHERE topic_id = %s ORDER BY rank ASC",
                     (topic_uuid,),
                 ).fetchall()
-
-                # Fetch representative docs WITH video details
                 docs_rows = conn.execute(
                     """
                     SELECT 
@@ -526,7 +488,6 @@ def get_topic_run_detail(run_id: str) -> TopicRunDetailTD:
                     """,
                     (topic_uuid,),
                 ).fetchall()
-
                 topics_list.append(
                     {
                         "id": topic_uuid,
@@ -548,8 +509,6 @@ def get_topic_run_detail(run_id: str) -> TopicRunDetailTD:
                         "embedding": None,
                     }
                 )
-
-            # Fetch assignments WITH video details
             assignments_rows = conn.execute(
                 """
                 SELECT 
@@ -569,7 +528,6 @@ def get_topic_run_detail(run_id: str) -> TopicRunDetailTD:
                 """,
                 (run_id,),
             ).fetchall()
-
             assignments: List[DocumentAssignmentTD] = [
                 {
                     "source_index": a["source_index"],
@@ -584,13 +542,11 @@ def get_topic_run_detail(run_id: str) -> TopicRunDetailTD:
                 }
                 for a in assignments_rows
             ]
-
     except HTTPException:
         raise
     except Exception as e:
         logger.error("DB error getting topic run detail: %s", e)
         raise HTTPException(500, f"Failed to get topic run detail: {e}")
-
     return {
         "run": run_data,
         "topics": topics_list,
@@ -615,7 +571,6 @@ def get_topics_dashboard() -> DashboardResponse:
     try:
         with pool.connection() as conn:
             rows = conn.execute(sql).fetchall()
-
         summaries: List[CodeDashboardSummary] = []
         for r in rows:
             top_words_raw = r["top_topic_words"]
@@ -625,7 +580,6 @@ def get_topics_dashboard() -> DashboardResponse:
                 top_words = []
             else:
                 top_words = top_words_raw
-
             summaries.append(
                 CodeDashboardSummary(
                     code=r["code"],
@@ -638,9 +592,7 @@ def get_topics_dashboard() -> DashboardResponse:
                     top_topic_words=top_words,
                 )
             )
-
         return DashboardResponse(codes=summaries)
-
     except Exception as e:
         logger.error("DB error fetching dashboard: %s", e)
         raise HTTPException(500, f"Failed to load dashboard: {e}")
@@ -649,21 +601,17 @@ def get_topics_dashboard() -> DashboardResponse:
 def _match_topic_words(ngrams: List[str], topic_words: List[dict]) -> List[str]:
     """
     Return the topic words that share a WHOLE word with any query n-gram.
-
     Whole-word matching only (no substring matching), so:
       - "son" matches "mother son" or "son"
       - "son" does NOT match "person", "reason" or "season"
-
     Args:
-        ngrams: Query n-grams (lowercase), e.g. ["mother", "son", "mother son"].
+        ngrams: Query terms (lowercase), e.g. ["mother", "wife", "mature woman"].
         topic_words: List of {"word": str, "score": float, ...} dicts.
-
     Returns:
         The original topic words that matched (empty list = no match).
     """
     ngram_set = set(ngrams)
     ngram_tokens = {tok for g in ngrams for tok in get_words(g, n=1)}
-
     matched: List[str] = []
     for tw in topic_words:
         word = tw["word"].lower()
@@ -684,10 +632,10 @@ def search_topics_by_ngrams(
     require_word_match: bool = True,
 ) -> List[TopicSearchResultItem]:
     """
-    Multi-vector semantic search using n-gram fusion.
-    Uses jet.wordnet.words.get_words for robust tokenization and n-gram generation.
+    Multi-vector semantic search using comma-separated query terms.
+    Splits the query by comma to extract individual search terms.
     When require_word_match is True, a topic is kept only if at least one of the
-    top words RETURNED to the client shares a whole word with a query n-gram.
+    top words RETURNED to the client shares a whole word with a query term.
     When `code` is given, only topics from runs with those codes are searched.
     """
     t0 = time.perf_counter()
@@ -695,16 +643,25 @@ def search_topics_by_ngrams(
     returned_words_count = 5
     code_list = normalize_list_input(code)
     code_sql = "AND tr.code = ANY(%(codes)s)" if code_list else ""
-    ngrams_set: Set[str] = set()
+
+    # Split query by comma and strip whitespace, filter out empty strings
     if use_ngram_fusion:
-        for n in [1, 2, 3]:
-            grams = get_words(query.lower(), n=n)
-            ngrams_set.update(grams)
+        ngrams_list = [
+            term.strip().lower() for term in query.split(",") if term.strip()
+        ]
     else:
-        ngrams_set.add(query.lower())
-    ngrams = sorted(g for g in ngrams_set if len(g) > 1)
+        ngrams_list = [query.lower()]
+
+    # Remove duplicates while preserving order
+    seen = set()
+    ngrams = []
+    for term in ngrams_list:
+        if term not in seen and len(term) > 1:
+            seen.add(term)
+            ngrams.append(term)
+
     logger.info(
-        "Searching query=%r with %d n-grams: %s | require_word_match=%s | code=%s",
+        "Searching query=%r with %d terms: %s | require_word_match=%s | code=%s",
         query,
         len(ngrams),
         ngrams[:10],
@@ -723,7 +680,7 @@ def search_topics_by_ngrams(
                     prefix=EMBED_QUERY_PREFIX,
                 )
             except Exception as e:
-                logger.error("Embedding failed for ngram '%s': %s", ngram, e)
+                logger.error("Embedding failed for term '%s': %s", ngram, e)
                 continue
             params: dict = {"emb": emb, "k": k, "limit": limit * 3}
             if code_list:
@@ -741,7 +698,7 @@ def search_topics_by_ngrams(
                 """,
                 params,
             ).fetchall()
-            logger.debug("ngram=%r -> %d topic hits", ngram, len(rows))
+            logger.debug("term=%r -> %d topic hits", ngram, len(rows))
             for r in rows:
                 tid = str(r["topic_id"])
                 global_scores[tid] = global_scores.get(tid, 0) + r["rrf_score"]
@@ -763,14 +720,10 @@ def search_topics_by_ngrams(
     if not ordered_candidates:
         logger.info("No candidates found (code filter=%s)", code_list or "none")
         return []
-
     ids_to_fetch = [x[0] for x in ordered_candidates]
-
-    # Construct the LIMIT clause conditionally
     rep_docs_limit_sql = ""
     if max_rep_docs is not None:
         rep_docs_limit_sql = f"LIMIT %(max_rep_docs)s"
-
     with pool.connection() as conn:
         final_rows = conn.execute(
             """
@@ -797,10 +750,9 @@ def search_topics_by_ngrams(
             {
                 "ids": ids_to_fetch,
                 "min_doc_score": min_doc_score,
-                "max_rep_docs": max_rep_docs,  # Will be ignored by SQL if limit clause is empty
+                "max_rep_docs": max_rep_docs,
             },
         ).fetchall()
-
     row_map = {str(r["id"]): r for r in final_rows}
     result: List[TopicSearchResultItem] = []
     dropped = 0
@@ -821,7 +773,7 @@ def search_topics_by_ngrams(
             if not matched_words:
                 dropped += 1
                 logger.info(
-                    "Dropped topic %s (%s): top_words=%s, no match with ngrams=%s",
+                    "Dropped topic %s (%s): top_words=%s, no match with terms=%s",
                     r["topic_id"],
                     r["code"],
                     [w["word"] for w in top_words],
@@ -862,7 +814,7 @@ def search_topics_by_ngrams(
         if len(result) >= limit:
             break
     logger.info(
-        "N-gram fusion search done: %d results (dropped=%d) in %.1fms",
+        "Comma-separated search done: %d results (dropped=%d) in %.1fms",
         len(result),
         dropped,
         (time.perf_counter() - t0) * 1000,

@@ -1,6 +1,6 @@
 ================================================================================
 POSTGRESQL DATABASE SCHEMA & METADATA CONTEXT
-Generated: 2026-11-27T21:52:09.672047
+Generated: 2026-12-01T23:52:00.841165
 ================================================================================
 
 ## DATABASE OVERVIEW
@@ -12,7 +12,7 @@ Tables: document_topic_assignments, topic_representative_docs, topic_runs, topic
 ## TABLE SCHEMAS
 --------------------------------------------------------------------------------
 
-### Table: public.document_topic_assignments (10881 rows)
+### Table: public.document_topic_assignments (11121 rows)
 ```sql
 CREATE TABLE "public"."document_topic_assignments" (
     "id" uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -47,7 +47,7 @@ CREATE TABLE "public"."document_topic_assignments" (
 - `idx_doc_topic_assignments_topic_id`: CREATE INDEX idx_doc_topic_assignments_topic_id ON public.document_topic_assignments USING btree (run_id, topic_id)
 - `idx_doc_topic_assignments_video_id`: CREATE INDEX idx_doc_topic_assignments_video_id ON public.document_topic_assignments USING btree (video_id)
 
-### Table: public.topic_representative_docs (26251 rows)
+### Table: public.topic_representative_docs (26812 rows)
 ```sql
 CREATE TABLE "public"."topic_representative_docs" (
     "id" uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -75,7 +75,7 @@ CREATE TABLE "public"."topic_representative_docs" (
 - `idx_topic_rep_docs_video_id`: CREATE INDEX idx_topic_rep_docs_video_id ON public.topic_representative_docs USING btree (video_id)
 - `topic_representative_docs_pkey` [UNIQUE] [PRIMARY]: CREATE UNIQUE INDEX topic_representative_docs_pkey ON public.topic_representative_docs USING btree (id)
 
-### Table: public.topic_runs (126 rows)
+### Table: public.topic_runs (129 rows)
 ```sql
 CREATE TABLE "public"."topic_runs" (
     "id" uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -103,7 +103,7 @@ CREATE TABLE "public"."topic_runs" (
 **Indexes:**
 - `topic_runs_pkey` [UNIQUE] [PRIMARY]: CREATE UNIQUE INDEX topic_runs_pkey ON public.topic_runs USING btree (id)
 
-### Table: public.topic_words (6300 rows)
+### Table: public.topic_words (6450 rows)
 ```sql
 CREATE TABLE "public"."topic_words" (
     "id" uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -129,7 +129,7 @@ CREATE TABLE "public"."topic_words" (
 - `idx_topic_words_topic_id`: CREATE INDEX idx_topic_words_topic_id ON public.topic_words USING btree (topic_id)
 - `topic_words_pkey` [UNIQUE] [PRIMARY]: CREATE UNIQUE INDEX topic_words_pkey ON public.topic_words USING btree (id)
 
-### Table: public.topics (630 rows)
+### Table: public.topics (645 rows)
 ```sql
 CREATE TABLE "public"."topics" (
     "id" uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -161,7 +161,7 @@ CREATE TABLE "public"."topics" (
 - `topics_pkey` [UNIQUE] [PRIMARY]: CREATE UNIQUE INDEX topics_pkey ON public.topics USING btree (id)
 - `topics_run_id_topic_id_key` [UNIQUE]: CREATE UNIQUE INDEX topics_run_id_topic_id_key ON public.topics USING btree (run_id, topic_id)
 
-### Table: public.videos (106767 rows)
+### Table: public.videos (119487 rows)
 ```sql
 CREATE TABLE "public"."videos" (
     "id" text NOT NULL,
@@ -211,54 +211,54 @@ CREATE TABLE "public"."videos" (
 ### Table: document_topic_assignments
 | Column | Type | Distinct Values | Null % |
 |--------|------|-----------------|--------|
-| `id` | uuid | 10881 | 0.0% |
-| `run_id` | uuid | 126 | 0.0% |
+| `id` | uuid | 11121 | 0.0% |
+| `run_id` | uuid | 129 | 0.0% |
 | `source_index` | integer | 100 | 0.0% |
 | `topic_id` | integer | 5 | 0.0% |
-| `topic_name` | text | 555 | 0.0% |
-| `scores` | double precision[] | 10880 | 0.0% |
-| `content` | text | 10080 | 0.0% |
-| `video_id` | text | 10081 | 0.0% |
+| `topic_name` | text | 562 | 0.0% |
+| `scores` | double precision[] | 11120 | 0.0% |
+| `content` | text | 10153 | 0.0% |
+| `video_id` | text | 10153 | 0.0% |
 
 ### Table: topic_representative_docs
 | Column | Type | Distinct Values | Null % |
 |--------|------|-----------------|--------|
-| `id` | uuid | 26251 | 0.0% |
-| `topic_id` | uuid | 630 | 0.0% |
-| `content` | text | 10079 | 0.0% |
-| `membership_score` | double precision | 26248 | 0.0% |
-| `video_id` | text | 10080 | 0.0% |
+| `id` | uuid | 26812 | 0.0% |
+| `topic_id` | uuid | 645 | 0.0% |
+| `content` | text | 10152 | 0.0% |
+| `membership_score` | double precision | 26809 | 0.0% |
+| `video_id` | text | 10152 | 0.0% |
 
 ### Table: topic_runs
 | Column | Type | Distinct Values | Null % |
 |--------|------|-----------------|--------|
-| `id` | uuid | 126 | 0.0% |
-| `code` | text | 118 | 0.0% |
+| `id` | uuid | 129 | 0.0% |
+| `code` | text | 119 | 0.0% |
 | `n_topics` | integer | 1 | 0.0% |
 | `n_docs` | integer | 1 | 0.0% |
 | `top_k` | integer | 1 | 0.0% |
 | `no_llm` | boolean | 1 | 0.0% |
-| `created_at` | timestamp with time zone | 126 | 0.0% |
+| `created_at` | timestamp with time zone | 129 | 0.0% |
 | `model_params` | jsonb | 1 | 0.0% |
 
 ### Table: topic_words
 | Column | Type | Distinct Values | Null % |
 |--------|------|-----------------|--------|
-| `id` | uuid | 6300 | 0.0% |
-| `topic_id` | uuid | 630 | 0.0% |
-| `word` | text | 3314 | 0.0% |
-| `score` | double precision | 6300 | 0.0% |
+| `id` | uuid | 6450 | 0.0% |
+| `topic_id` | uuid | 645 | 0.0% |
+| `word` | text | 3330 | 0.0% |
+| `score` | double precision | 6450 | 0.0% |
 | `rank` | integer | 10 | 0.0% |
 
 ### Table: topics
 | Column | Type | Distinct Values | Null % |
 |--------|------|-----------------|--------|
-| `id` | uuid | 630 | 0.0% |
-| `run_id` | uuid | 126 | 0.0% |
+| `id` | uuid | 645 | 0.0% |
+| `run_id` | uuid | 129 | 0.0% |
 | `topic_id` | integer | 5 | 0.0% |
-| `name` | text | 555 | 0.0% |
+| `name` | text | 562 | 0.0% |
 | `representative_doc_count` | integer | 81 | 0.0% |
-| `embedding` | vector(768) | 600 | 0.0% |
+| `embedding` | vector(768) | 611 | 0.0% |
 | `search_vector` | tsvector | 0 | 100.0% |
 
 ## JSONB COLUMN METADATA
@@ -318,7 +318,7 @@ CREATE TABLE "public"."videos" (
 ### Table: videos (first 3 rows)
 | id | embedding | url | code | episode | video_id | title | thumbnail | preview | details | release_date | created_at | updated_at | genres |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| jav-myzakk | [-0.010145451,0.07498144,-0.049438883,0.011776894,… | https://missav.ws/dm2/en/meyd-720-uncensored-leak | meyd | 720 | meyd-720-uncensored-leak | When You Abandon An Unparalleled AV, The Neighbor'… | https://fourhoi.com/meyd-720-uncensored-leak/cover… | https://fourhoi.com/meyd-720-uncensored-leak/previ… | Every time a man throws away an AV, only the unequ… | 2021-11-12 11:00:12+08 | 2026-11-16 16:07:55.903044+08 | 2026-11-16 21:12:37.409468+08 | {"Uncensored leak",Wife,"Big Breasts",Individual,N… |
-| jav-1mcxs0y | [0.010837235,-0.010413623,-0.044193137,0.034788333… | https://missav.ws/dm26/en/rvg-176 | rvg | 176 | rvg-176 | Ai Mukai BEST - Mukai Ai | https://d.surrit.com/rvg-176/cover-n.jpg | https://d.surrit.com/rvg-176/preview.mp4 | When I first saw Ai Mukai, I had the impression th… | 2022-09-17 10:00:00+08 | 2026-11-27 20:59:08.383918+08 | 2026-11-27 20:59:59.088+08 | {Slut,Slim,Individual,Orgy,"4 Hours Or More",Hd,Ex… |
-| jav-n0ekec | [0.034110144,0.1024632,-0.0034217164,0.0077166613,… | https://missav.ws/dm87/en/meyd-636 | meyd | 636 | meyd-636 | Actually, I Keep Getting Fucked By My Husband's Bo… | https://fourhoi.com/meyd-636/cover-n.jpg | https://fourhoi.com/meyd-636/preview.mp4 | Sakura who quit her entertainment job and became a… | 2020-12-12 11:00:13+08 | 2026-11-16 16:07:55.903044+08 | 2026-11-16 21:12:37.409468+08 | {Wife,Individual,Ntr,Artist,Creampie,Hd,Exclusive} |
+| jav-121zg60 | [0.024844231,0.036230396,-0.057632126,0.030446848,… | https://missav.ws/dm31/en/jrze-101 | jrze | 101 | jrze-101 | First Shooting Married Woman Document Miki Akai | https://fourhoi.com/jrze-101/cover-n.jpg | https://fourhoi.com/jrze-101/preview.mp4 | The "customer telephone counter" that accompanies… | 2022-02-10 11:00:54+08 | 2026-11-22 23:29:26.510272+08 | 2026-11-22 23:33:19.556819+08 | {"Mature Woman",Wife,Documentary,Individual,Creamp… |
+| jav-12lynjy | [-0.013167686,-0.018964801,-0.00018767214,0.047806… | https://missav.ws/dm31/en/jrze-103 | jrze | 103 | jrze-103 | First Shooting Married Woman Document Ayaka Nakaya… | https://fourhoi.com/jrze-103/cover-n.jpg | https://fourhoi.com/jrze-103/preview.mp4 | "I wasn't very good at watching AV when I was thin… | 2022-02-24 11:00:39+08 | 2026-11-22 23:29:26.510272+08 | 2026-11-22 23:33:19.556819+08 | {"Mature Woman",Wife,Documentary,Individual,Creamp… |
+| jav-12vy98x | [-0.004798218,-0.007885197,0.0048622144,0.00825408… | https://missav.ws/dm31/en/jrze-102 | jrze | 102 | jrze-102 | First Shooting Married Woman Document Kaori Asakos… | https://fourhoi.com/jrze-102/cover-n.jpg | https://fourhoi.com/jrze-102/preview.mp4 | "I never thought that I could feel the synchroniza… | 2022-02-17 11:00:34+08 | 2026-11-22 23:29:26.510272+08 | 2026-11-22 23:33:19.556819+08 | {"Mature Woman",Wife,Documentary,Individual,Creamp… |
 ================================================================================

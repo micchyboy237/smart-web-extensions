@@ -54,6 +54,7 @@ def apply_filters(req, params: dict, conds: List[str]) -> None:
         op = "@>" if mode == "all" else "&&"
         conds.append(f"genres {op} %(genres)s::text[]")
         params["genres"] = genre_list
+
     code_list = normalize_list_input(getattr(req, "code", None))
     if code_list:
         if len(code_list) == 1:
@@ -62,6 +63,17 @@ def apply_filters(req, params: dict, conds: List[str]) -> None:
         else:
             conds.append("code = ANY(%(codes)s)")
             params["codes"] = code_list
+
+    # NEW: Handle video_ids filtering
+    video_ids = getattr(req, "video_ids", None)
+    if video_ids:
+        if len(video_ids) == 1:
+            conds.append("video_id = %(video_id)s")
+            params["video_id"] = video_ids[0]
+        else:
+            conds.append("video_id = ANY(%(video_ids)s)")
+            params["video_ids"] = video_ids
+
     if getattr(req, "min_release_date", None):
         conds.append("release_date >= %(min_release_date)s")
         params["min_release_date"] = req.min_release_date
@@ -434,6 +446,7 @@ def list_videos(
     mode,
     search_sort,
     min_similarity,
+    video_ids=None,
 ) -> VideoListResponse:
     t0 = time.perf_counter()
     EFFECTIVE_CAP = 5000
@@ -449,6 +462,8 @@ def list_videos(
     req.min_release_date = min_release_date
     req.max_release_date = max_release_date
     req.completion_filter = completion_filter
+    req.video_ids = video_ids
+
     params: dict = {"limit": eff_limit, "offset": offset}
     conds: List[str] = []
     apply_filters(req, params, conds)
@@ -789,6 +804,26 @@ def grouped_search_core(
     exclude_group: Optional[Tuple[str, str]] = None,
 ) -> GroupedSearchResponse:
     t0 = time.perf_counter()
+
+    # If emb is not provided but video_id is, resolve it here
+    if emb is None and req.video_id:
+        with pool.connection() as conn:
+            src = conn.execute(
+                "SELECT embedding, code, episode FROM public.videos WHERE video_id = %s",
+                (req.video_id,),
+            ).fetchone()
+
+        if not src or src["embedding"] is None:
+            raise HTTPException(404, "Source video or embedding not found")
+
+        from services.utils import to_float_list
+
+        emb = to_float_list(src["embedding"])
+
+        # If exclude_group wasn't explicitly passed, derive it from the source video
+        if exclude_group is None:
+            exclude_group = (src["code"], src["episode"])
+
     fp = grouped_fingerprint(req)
     diversity = req.diversity
     fetch_k = req.fetch_k
@@ -811,12 +846,14 @@ def grouped_search_core(
     if exclude_group is not None:
         params["ex_code"], params["ex_ep"] = exclude_group
         conds.append("NOT (v.code = %(ex_code)s AND v.episode = %(ex_ep)s)")
+
     query_mode = emb is not None
     distance_sql = ""
     if query_mode:
         params["emb"] = emb
         distance_sql = "(v.embedding <=> %(emb)s::vector)"
         conds.append("v.embedding IS NOT NULL")
+
     ep_norm_sql = "CASE WHEN btrim(v.episode) ~ '^[0-9]+$' THEN lpad(btrim(v.episode), 8, '0') ELSE lower(btrim(v.episode)) END"
     having: List[str] = []
     if query_mode:
@@ -839,6 +876,7 @@ def grouped_search_core(
             conds.append(f"(v.code, ({ep_norm_sql})) > (%(cur_code)s, %(cur_ep)s)")
         score_select = "NULL::float8 AS best_distance,"
         order_sql = f"ORDER BY v.code ASC, ({ep_norm_sql}) ASC"
+
     group_having = ("HAVING " + " AND ".join(having)) if having else ""
     where_sql = " AND ".join(conds)
     diversity_on = diversity > 0.0
@@ -882,6 +920,7 @@ def grouped_search_core(
     except Exception as e:
         logger.error("%s DB error: %s", tag, e)
         raise HTTPException(500, f"Grouped search failed: {e}")
+
     has_more_from_db = len(rows) > base_fetch
     window = rows[:base_fetch]
     window_end_anchor: Optional[Tuple[Optional[float], str, str]] = None
@@ -893,6 +932,7 @@ def grouped_search_core(
             last["code"],
             normalize_episode(last["episode"]),
         )
+
     diversity_applied = False
     ordered_window = window
     if diversity_on and window:
@@ -924,6 +964,7 @@ def grouped_search_core(
             tail = [i for i in range(len(window)) if doc_vecs[i] is None]
             ordered_window = [window[i] for i in reordered_idx + tail]
             diversity_applied = True
+
     page_rows = ordered_window[window_offset : window_offset + limit]
     consumed = window_offset + len(page_rows)
     window_has_remaining = consumed < len(ordered_window)
@@ -936,6 +977,7 @@ def grouped_search_core(
         has_more = True
     else:
         has_more = False
+
     has_previous = cursor is not None
     items: List[GroupedVideoItem] = []
     for r in page_rows:

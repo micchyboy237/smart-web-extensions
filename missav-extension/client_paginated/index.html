@@ -67,7 +67,6 @@
             MissAV<span class="text-accent-400">.</span>Explorer
           </span>
         </a>
-
         <!-- Dynamic Search Bar -->
         <form
           @submit.prevent="mode === 'topics' ? fetchTopicSearch() : doSearch()"
@@ -92,7 +91,6 @@
               >/</kbd
             >
           </div>
-
           <!-- Topic Search Input -->
           <div x-show="mode === 'topics'" class="relative flex-1 max-w-2xl">
             <i
@@ -115,7 +113,6 @@
               <i data-lucide="x" class="h-4 w-4"></i>
             </button>
           </div>
-
           <button
             type="submit"
             x-show="mode !== 'topics'"
@@ -124,7 +121,6 @@
             <i data-lucide="sparkles" class="h-4 w-4"></i> Search
           </button>
         </form>
-
         <!-- Back Button for Similar Mode -->
         <button
           x-show="mode === 'similar'"
@@ -135,7 +131,6 @@
           <i data-lucide="arrow-left" class="h-4 w-4"></i>
           <span class="hidden sm:inline">Back</span>
         </button>
-
         <!-- Topic Mode Toggle -->
         <button
           @click="toggleTopicMode()"
@@ -143,17 +138,7 @@
           class="hidden items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold transition md:flex"
         >
           <i data-lucide="layers" class="h-4 w-4"></i>
-          <span>Topics</span>
-        </button>
-
-        <!-- Add Code Button -> Opens Codes Modal -->
-        <button
-          @click="codesModalOpen = true"
-          class="hidden items-center gap-1.5 rounded-xl border border-white/10 px-3 py-2.5 text-sm font-semibold text-slate-300 transition hover:border-white/20 hover:bg-white/5 md:flex"
-          title="Filter by Series Code"
-        >
-          <i data-lucide="hash" class="h-4 w-4"></i>
-          <span class="hidden lg:inline">Filter Code</span>
+          <span x-text="mode === 'topics' ? 'Search' : 'Topics'"></span>
         </button>
 
         <div class="hidden items-center gap-2 md:flex">
@@ -168,7 +153,6 @@
             <span x-text="online ? 'live' : 'offline'"></span>
           </span>
         </div>
-
         <button
           @click="filtersOpen = !filtersOpen"
           class="rounded-xl border border-white/10 p-2.5 text-slate-300 lg:hidden"
@@ -177,7 +161,6 @@
         </button>
       </div>
     </header>
-
     <!-- ═══════════════════ MAIN LAYOUT ═══════════════════ -->
     <div
       class="relative z-10 mx-auto flex max-w-[1600px] gap-6 px-4 py-6 md:px-6"
@@ -203,7 +186,6 @@
               <i data-lucide="x" class="h-5 w-5"></i>
             </button>
           </div>
-
           <!-- Series Code Autocomplete -->
           <label class="mb-4 block relative">
             <span class="mb-1.5 block text-xs font-medium text-slate-500"
@@ -219,6 +201,9 @@
                 @focus="onCodeInputFocus()"
                 @blur="onCodeInputBlur()"
                 @input="updateCodeSuggestions()"
+                @keydown.down.prevent=""
+                @keydown.up.prevent=""
+                @keydown.enter.prevent=""
                 placeholder="Type to search..."
                 class="w-full rounded-lg border border-white/10 bg-ink-800 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-600 focus:border-accent-500/60 focus:outline-none"
               />
@@ -228,11 +213,13 @@
                 style="display: none"
               >
                 <template
-                  x-for="codeObj in codeSuggestions"
+                  x-for="(codeObj, index) in codeSuggestions"
                   :key="codeObj.code"
                 >
                   <div
                     @click="addCodeChip(codeObj)"
+                    @mouseenter="highlightedIndex = index"
+                    :class="index === highlightedIndex ? 'bg-white/10' : ''"
                     class="flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-white/5 text-sm"
                   >
                     <span
@@ -247,6 +234,8 @@
                 </template>
               </div>
             </div>
+
+            <!-- Code Chips with Remove Button -->
             <div class="flex flex-wrap gap-2 mt-2 mb-2">
               <template x-if="filters.code">
                 <template
@@ -258,8 +247,8 @@
                   >
                     <span x-text="code"></span>
                     <button
-                      @click="removeCodeChip(code)"
-                      class="hover:text-white"
+                      @click.stop="removeCodeChip(code)"
+                      class="hover:text-white ml-1"
                     >
                       <i data-lucide="x" class="h-3 w-3"></i>
                     </button>
@@ -267,6 +256,7 @@
                 </template>
               </template>
             </div>
+
             <button
               @click="codesModalOpen = true"
               class="w-full text-xs text-accent-400 hover:text-accent-300 font-medium flex items-center justify-center gap-1 py-1 mb-4"
@@ -274,7 +264,6 @@
               <i data-lucide="list" class="h-3 w-3"></i> Show All Codes
             </button>
           </label>
-
           <!-- Data Status -->
           <div class="mb-4">
             <span
@@ -308,7 +297,6 @@
               </button>
             </div>
           </div>
-
           <!-- Date Range -->
           <div class="mb-4">
             <span
@@ -331,7 +319,6 @@
               />
             </div>
           </div>
-
           <!-- Genre Match -->
           <div class="mb-4">
             <span
@@ -358,7 +345,6 @@
               </button>
             </div>
           </div>
-
           <!-- Genres -->
           <div class="mb-4">
             <span
@@ -372,6 +358,21 @@
                 x-text="`${filters.genres.length} selected`"
               ></span>
             </span>
+
+            <!-- Selected Genre Chips -->
+            <div class="flex flex-wrap gap-2 mb-2">
+              <template x-for="g in filters.genres" :key="g">
+                <span
+                  class="inline-flex items-center gap-1 rounded-full bg-accent-500/20 border border-accent-500/30 px-2 py-0.5 text-xs text-accent-200"
+                >
+                  <span x-text="g"></span>
+                  <button @click="toggleGenre(g)" class="hover:text-white ml-1">
+                    <i data-lucide="x" class="h-3 w-3"></i>
+                  </button>
+                </span>
+              </template>
+            </div>
+
             <div
               class="max-h-32 overflow-y-auto flex flex-wrap gap-1.5 mb-2 pr-1 custom-scrollbar"
             >
@@ -397,7 +398,6 @@
               <i data-lucide="list" class="h-3 w-3"></i> Show All Genres
             </button>
           </div>
-
           <!-- Quick Year -->
           <div class="mb-4">
             <span
@@ -417,7 +417,6 @@
               </template>
             </div>
           </div>
-
           <button
             @click="clearFilters()"
             class="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 py-2 text-xs font-semibold text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
@@ -427,13 +426,11 @@
           </button>
         </div>
       </aside>
-
       <!-- ─── Results ─── -->
       <section class="min-w-0 flex-1">
         <!-- ═══════════════════ TOPIC MODE ═══════════════════ -->
         <div x-show="mode === 'topics'" x-cloak>
           <div class="mb-5 flex items-center justify-between gap-3">
-            <!-- Fixed Alignment for Breadcrumb -->
             <div class="flex items-center gap-2 text-sm">
               <button
                 @click="closeTopicDetail()"
@@ -443,7 +440,6 @@
                 <i data-lucide="arrow-left" class="h-4 w-4"></i>
                 <span>Back to Dashboard</span>
               </button>
-
               <template x-if="!topics.currentRun && topics.searchQuery">
                 <button
                   @click="clearTopicSearch()"
@@ -453,7 +449,6 @@
                   <span>Back to Dashboard</span>
                 </button>
               </template>
-
               <template x-if="topics.currentRun">
                 <div class="flex items-center gap-2">
                   <span class="text-slate-600">/</span>
@@ -463,7 +458,6 @@
                   ></span>
                 </div>
               </template>
-
               <template x-if="topics.searchQuery && !topics.currentRun">
                 <div class="flex items-center gap-2">
                   <span class="text-slate-600">/</span>
@@ -474,7 +468,6 @@
               </template>
             </div>
           </div>
-
           <!-- Topic Dashboard Grid (Only show if no search query and no current run) -->
           <div x-show="!topics.currentRun && !topics.searchQuery">
             <div
@@ -546,7 +539,6 @@
               </template>
             </div>
           </div>
-
           <!-- Topic Search Results -->
           <div x-show="topics.searchQuery && !topics.currentRun" x-cloak>
             <div
@@ -560,14 +552,12 @@
                 ><div class="h-64 skeleton rounded-2xl"></div
               ></template>
             </div>
-
             <div
               x-show="!topics.loading && topics.error"
               class="text-center py-12 text-rose-400"
             >
               <p x-text="topics.error"></p>
             </div>
-
             <div
               x-show="!topics.loading && !topics.error && topics.searchResults.length === 0"
               class="text-center py-12 text-slate-500"
@@ -576,7 +566,6 @@
                 No topics found for "<span x-text="topics.searchQuery"></span>"
               </p>
             </div>
-
             <div
               x-show="!topics.loading && !topics.error && topics.searchResults.length > 0"
               class="space-y-6"
@@ -611,7 +600,6 @@
                         ></span>
                       </p>
                     </div>
-
                     <!-- Keywords / Matched N-grams -->
                     <div class="flex flex-wrap gap-1 max-w-md justify-end">
                       <template x-for="w in result.top_words" :key="w.word">
@@ -635,124 +623,275 @@
                       </template>
                     </div>
                   </div>
-
                   <!-- Representative Videos Horizontal Scroll -->
                   <div class="relative">
                     <div
                       class="flex gap-3 overflow-x-auto pb-2 custom-scrollbar snap-x"
                     >
                       <template
-                        x-for="doc in result.representative_docs"
+                        x-for="(doc, idx) in result.representative_docs.slice(0, 10)"
                         :key="doc.video_id"
                       >
-                        <div
-                          class="snap-start shrink-0 w-40 group relative overflow-hidden rounded-xl border border-white/5 bg-ink-800 cursor-pointer"
-                          @click="openDetail(doc.video_id)"
+                        <!-- Standard Card Structure -->
+                        <article
+                          class="snap-start shrink-0 w-[280px] group relative overflow-hidden rounded-2xl border border-white/5 bg-ink-900 transition-all duration-200 hover:-translate-y-1 hover:border-accent-500/40 hover:shadow-glow"
                         >
-                          <div class="aspect-video relative">
+                          <div
+                            class="relative aspect-[300/170] overflow-hidden bg-ink-800"
+                            @mouseenter="setPreview(doc.video_id ? `topic-search-${result.topic_id}-${idx}` : null)"
+                            @mouseleave="setPreview()"
+                            @click="doc.video_id ? clickPreview(`topic-search-${result.topic_id}-${idx}`) : null"
+                          >
+                            <video
+                              :src="doc.preview"
+                              :id="`preview-topic-search-${result.topic_id}-${idx}`"
+                              :class="{ hidden: !isPreviewActive(`topic-search-${result.topic_id}-${idx}`) }"
+                              class="preview absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-110"
+                              loop
+                              muted
+                              playsinline
+                              preload="none"
+                              @error="previewError(`topic-search-${result.topic_id}-${idx}`)"
+                              @loadeddata="isPreviewActive(`topic-search-${result.topic_id}-${idx}`) && playPreview(`topic-search-${result.topic_id}-${idx}`)"
+                            ></video>
                             <img
                               :src="doc.thumbnail"
-                              class="h-full w-full object-cover opacity-80 transition group-hover:opacity-100"
+                              :alt="doc.title"
+                              :class="{ hidden: isPreviewActive(`topic-search-${result.topic_id}-${idx}`) }"
+                              loading="lazy"
+                              decoding="async"
+                              class="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-110"
+                              @error="$el.style.opacity = .2"
                             />
                             <div
-                              class="absolute inset-0 flex items-center justify-center opacity-0 transition group-hover:opacity-100 bg-black/40"
+                              class="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink-950/90 via-ink-950/10 to-transparent"
+                            ></div>
+                            <div
+                              class="pointer-events-none absolute inset-0 opacity-0 transition group-hover:opacity-100"
                             >
-                              <i
-                                data-lucide="play"
-                                class="h-6 w-6 text-white"
-                              ></i>
+                              <div
+                                class="pointer-events-auto absolute inset-x-0 bottom-0 flex items-center justify-end gap-1.5 bg-gradient-to-t from-ink-950/90 via-ink-950/40 to-transparent p-2"
+                              >
+                                <button
+                                  @click.stop="openDetail(doc.video_id)"
+                                  class="flex items-center gap-1 rounded-full bg-accent-500/90 px-2.5 py-1 text-[11px] font-bold text-ink-950 shadow transition hover:bg-accent-400"
+                                >
+                                  <i data-lucide="play" class="h-3 w-3"></i>
+                                  Preview
+                                </button>
+                                <button
+                                  @click.stop="findSimilar(doc.video_id)"
+                                  class="grid h-7 w-7 place-items-center rounded-full bg-white/15 text-white ring-1 ring-white/25 transition hover:bg-white/25"
+                                  title="Find Similar"
+                                >
+                                  <i
+                                    data-lucide="orbit"
+                                    class="h-3.5 w-3.5"
+                                  ></i>
+                                </button>
+                                <a
+                                  :href="doc.url || '#'"
+                                  target="_blank"
+                                  rel="noopener"
+                                  @click.stop
+                                  class="grid h-7 w-7 place-items-center rounded-full bg-white/15 text-white ring-1 ring-white/25 transition hover:bg-white/25"
+                                  title="Open Source"
+                                >
+                                  <i
+                                    data-lucide="external-link"
+                                    class="h-3.5 w-3.5"
+                                  ></i>
+                                </a>
+                              </div>
                             </div>
                           </div>
-                          <div class="p-2">
-                            <p
-                              class="line-clamp-2 text-[10px] text-slate-300 leading-tight"
-                              x-text="doc.title"
-                            ></p>
+                          <div class="p-3">
+                            <h3
+                              @click="openDetail(doc.video_id)"
+                              class="line-clamp-2 min-h-[2.4em] cursor-pointer text-[13px] font-semibold leading-snug text-slate-100 transition group-hover:text-accent-300"
+                              x-text="doc.title || '(untitled)'"
+                            ></h3>
+                            <div
+                              class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500"
+                            >
+                              <!-- Assuming doc might have code/episode if available, otherwise hide -->
+                              <span
+                                x-show="doc.code"
+                                class="rounded bg-ink-700 px-1.5 py-0.5 font-mono text-[10px] text-accent-300"
+                                x-text="doc.code"
+                              ></span>
+                            </div>
                           </div>
-                        </div>
+                        </article>
                       </template>
+                    </div>
+                    <!-- Show All Button -->
+                    <div class="mt-4 flex justify-end">
+                      <a
+                        :href="getShowAllUrl(result.code, result.topic_name)"
+                        target="_blank"
+                        class="flex items-center gap-1.5 rounded-lg border border-white/10 bg-ink-800 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-white/5"
+                      >
+                        <i data-lucide="external-link" class="h-3 w-3"></i>
+                        Show All Videos
+                      </a>
                     </div>
                   </div>
                 </div>
               </template>
             </div>
           </div>
-
           <!-- Topic Detail View -->
           <div x-show="topics.currentRun" x-cloak class="space-y-6">
-            <template x-for="topic in topics.currentRun.topics" :key="topic.id">
-              <div class="rounded-2xl border border-white/10 bg-ink-900 p-5">
-                <div class="mb-4 flex items-center justify-between">
-                  <h2
-                    class="text-lg font-bold text-violet-300"
-                    x-text="topic.name"
-                  ></h2>
-                  <span class="text-xs text-slate-500"
-                    ><span x-text="topic.representative_doc_count"></span>
-                    videos</span
-                  >
-                </div>
-                <!-- Representative Videos -->
-                <div
-                  class="mb-4 grid gap-4"
-                  style="
-                    grid-template-columns: repeat(
-                      auto-fill,
-                      minmax(200px, 1fr)
-                    );
-                  "
-                >
-                  <template
-                    x-for="doc in topic.representative_docs"
-                    :key="doc.video_id"
-                  >
-                    <div
-                      class="group relative overflow-hidden rounded-xl border border-white/5 bg-ink-800"
+            <template x-if="topics.currentRun.topics">
+              <template
+                x-for="topic in topics.currentRun.topics"
+                :key="topic.id"
+              >
+                <div class="rounded-2xl border border-white/10 bg-ink-900 p-5">
+                  <div class="mb-4 flex items-center justify-between">
+                    <h2
+                      class="text-lg font-bold text-violet-300"
+                      x-text="topic.name"
+                    ></h2>
+                    <span class="text-xs text-slate-500"
+                      ><span x-text="topic.representative_doc_count"></span>
+                      videos</span
                     >
-                      <div class="aspect-video relative">
-                        <img
-                          :src="doc.thumbnail"
-                          class="h-full w-full object-cover opacity-80 transition group-hover:opacity-100"
-                        />
+                  </div>
+                  <!-- Representative Videos -->
+                  <div
+                    class="mb-4 grid gap-4"
+                    style="
+                      grid-template-columns: repeat(
+                        auto-fill,
+                        minmax(280px, 1fr)
+                      );
+                    "
+                  >
+                    <template
+                      x-for="(doc, idx) in topic.representative_docs.slice(0, 10)"
+                      :key="doc.video_id"
+                    >
+                      <!-- Standard Card Structure -->
+                      <article
+                        class="group relative overflow-hidden rounded-2xl border border-white/5 bg-ink-900 transition-all duration-200 hover:-translate-y-1 hover:border-accent-500/40 hover:shadow-glow"
+                      >
                         <div
-                          class="absolute inset-0 flex items-center justify-center opacity-0 transition group-hover:opacity-100"
+                          class="relative aspect-[300/170] overflow-hidden bg-ink-800"
+                          @mouseenter="setPreview(doc.video_id ? `topic-detail-${topic.id}-${idx}` : null)"
+                          @mouseleave="setPreview()"
+                          @click="doc.video_id ? clickPreview(`topic-detail-${topic.id}-${idx}`) : null"
                         >
-                          <button
-                            @click="openDetail(doc.video_id)"
-                            class="rounded-full bg-accent-500 p-2 text-ink-950"
+                          <video
+                            :src="doc.preview"
+                            :id="`preview-topic-detail-${topic.id}-${idx}`"
+                            :class="{ hidden: !isPreviewActive(`topic-detail-${topic.id}-${idx}`) }"
+                            class="preview absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-110"
+                            loop
+                            muted
+                            playsinline
+                            preload="none"
+                            @error="previewError(`topic-detail-${topic.id}-${idx}`)"
+                            @loadeddata="isPreviewActive(`topic-detail-${topic.id}-${idx}`) && playPreview(`topic-detail-${topic.id}-${idx}`)"
+                          ></video>
+                          <img
+                            :src="doc.thumbnail"
+                            :alt="doc.title"
+                            :class="{ hidden: isPreviewActive(`topic-detail-${topic.id}-${idx}`) }"
+                            loading="lazy"
+                            decoding="async"
+                            class="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-110"
+                            @error="$el.style.opacity = .2"
+                          />
+                          <div
+                            class="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink-950/90 via-ink-950/10 to-transparent"
+                          ></div>
+                          <div
+                            class="pointer-events-none absolute inset-0 opacity-0 transition group-hover:opacity-100"
                           >
-                            <i data-lucide="play" class="h-4 w-4"></i>
-                          </button>
+                            <div
+                              class="pointer-events-auto absolute inset-x-0 bottom-0 flex items-center justify-end gap-1.5 bg-gradient-to-t from-ink-950/90 via-ink-950/40 to-transparent p-2"
+                            >
+                              <button
+                                @click.stop="openDetail(doc.video_id)"
+                                class="flex items-center gap-1 rounded-full bg-accent-500/90 px-2.5 py-1 text-[11px] font-bold text-ink-950 shadow transition hover:bg-accent-400"
+                              >
+                                <i data-lucide="play" class="h-3 w-3"></i>
+                                Preview
+                              </button>
+                              <button
+                                @click.stop="findSimilar(doc.video_id)"
+                                class="grid h-7 w-7 place-items-center rounded-full bg-white/15 text-white ring-1 ring-white/25 transition hover:bg-white/25"
+                                title="Find Similar"
+                              >
+                                <i data-lucide="orbit" class="h-3.5 w-3.5"></i>
+                              </button>
+                              <a
+                                :href="doc.url || '#'"
+                                target="_blank"
+                                rel="noopener"
+                                @click.stop
+                                class="grid h-7 w-7 place-items-center rounded-full bg-white/15 text-white ring-1 ring-white/25 transition hover:bg-white/25"
+                                title="Open Source"
+                              >
+                                <i
+                                  data-lucide="external-link"
+                                  class="h-3.5 w-3.5"
+                                ></i>
+                              </a>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                      <div class="p-2">
-                        <p
-                          class="line-clamp-1 text-xs text-slate-300"
-                          x-text="doc.title"
-                        ></p>
-                      </div>
-                    </div>
-                  </template>
-                </div>
-                <!-- Keywords -->
-                <div class="flex flex-wrap gap-1">
-                  <template x-for="w in topic.words" :key="w.word">
-                    <span
-                      class="rounded-full border border-white/10 bg-ink-800 px-2 py-0.5 text-[10px] text-slate-400"
+                        <div class="p-3">
+                          <h3
+                            @click="openDetail(doc.video_id)"
+                            class="line-clamp-2 min-h-[2.4em] cursor-pointer text-[13px] font-semibold leading-snug text-slate-100 transition group-hover:text-accent-300"
+                            x-text="doc.title || '(untitled)'"
+                          ></h3>
+                          <div
+                            class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500"
+                          >
+                            <span
+                              x-show="doc.code"
+                              class="rounded bg-ink-700 px-1.5 py-0.5 font-mono text-[10px] text-accent-300"
+                              x-text="doc.code"
+                            ></span>
+                          </div>
+                        </div>
+                      </article>
+                    </template>
+                  </div>
+                  <!-- Show All Button for Topic Detail -->
+                  <div class="flex justify-end">
+                    <a
+                      :href="getShowAllUrl(topics.currentRun.run.code, topic.name)"
+                      target="_blank"
+                      class="flex items-center gap-1.5 rounded-lg border border-white/10 bg-ink-800 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-white/5"
                     >
-                      <span x-text="w.word"></span>
+                      <i data-lucide="external-link" class="h-3 w-3"></i>
+                      Show All Videos
+                    </a>
+                  </div>
+                  <!-- Keywords -->
+                  <div class="mt-4 flex flex-wrap gap-1">
+                    <template x-for="w in topic.words" :key="w.word">
                       <span
-                        class="ml-1 text-slate-600"
-                        x-text="(w.score * 100).toFixed(0)"
-                      ></span>
-                    </span>
-                  </template>
+                        class="rounded-full border border-white/10 bg-ink-800 px-2 py-0.5 text-[10px] text-slate-400"
+                      >
+                        <span x-text="w.word"></span>
+                        <span
+                          class="ml-1 text-slate-600"
+                          x-text="(w.score * 100).toFixed(0)"
+                        ></span>
+                      </span>
+                    </template>
+                  </div>
                 </div>
-              </div>
+              </template>
             </template>
           </div>
         </div>
-
         <!-- ═══════════════════ STANDARD RESULTS ═══════════════════ -->
         <div x-show="mode !== 'topics'">
           <!-- result header -->
@@ -769,10 +908,10 @@
                   ></span>
                 </template>
                 <template x-if="mode === 'similar'">
-                  <span class="flex items-center gap-2"
-                    ><i data-lucide="orbit" class="h-6 w-6 text-violet-400"></i>
-                    Similar videos</span
-                  >
+                  <span class="flex items-center gap-2">
+                    <i data-lucide="orbit" class="h-6 w-6 text-violet-400"></i>
+                    Similar videos
+                  </span>
                 </template>
               </h1>
               <p class="mt-1 text-sm text-slate-500">
@@ -858,7 +997,6 @@
               </template>
             </div>
           </div>
-
           <!-- Paginated Results -->
           <div>
             <div
@@ -947,13 +1085,13 @@
                         class="pointer-events-auto absolute inset-x-0 bottom-0 flex items-center justify-end gap-1.5 bg-gradient-to-t from-ink-950/90 via-ink-950/40 to-transparent p-2"
                       >
                         <button
-                          @stop="openDetail(v.id)"
+                          @click.stop="openDetail(v.video_id)"
                           class="flex items-center gap-1 rounded-full bg-accent-500/90 px-2.5 py-1 text-[11px] font-bold text-ink-950 shadow transition hover:bg-accent-400"
                         >
                           <i data-lucide="play" class="h-3 w-3"></i> Preview
                         </button>
                         <button
-                          @stop="findSimilar(v.id)"
+                          @click.stop="findSimilar(v.video_id)"
                           class="grid h-7 w-7 place-items-center rounded-full bg-white/15 text-white ring-1 ring-white/25 transition hover:bg-white/25"
                           title="Find Similar"
                         >
@@ -977,7 +1115,7 @@
                   </div>
                   <div class="p-3">
                     <h3
-                      @click="openDetail(v.id)"
+                      @click="openDetail(v.video_id)"
                       class="line-clamp-2 min-h-[2.4em] cursor-pointer text-[13px] font-semibold leading-snug text-slate-100 transition group-hover:text-accent-300"
                       x-text="v.title || '(untitled)'"
                     ></h3>
@@ -1059,7 +1197,6 @@
         </div>
       </section>
     </div>
-
     <!-- ═══════════════════ GENRES MODAL ═══════════════════ -->
     <div
       x-show="genresModalOpen"
@@ -1084,6 +1221,37 @@
           </button>
         </div>
         <div class="p-4">
+          <!-- Selected Chips in Modal -->
+          <div
+            class="mb-4 flex flex-wrap gap-2"
+            x-show="filters.genres.length > 0"
+          >
+            <template x-for="g in filters.genres" :key="g">
+              <span
+                class="inline-flex items-center gap-1 rounded-full bg-accent-500/20 border border-accent-500/30 px-2 py-1 text-sm text-accent-200"
+              >
+                <span x-text="g"></span>
+                <button @click="toggleGenre(g)" class="hover:text-white ml-1">
+                  <i data-lucide="x" class="h-3 w-3"></i>
+                </button>
+              </span>
+            </template>
+          </div>
+
+          <!-- Search Input -->
+          <div class="mb-4 relative">
+            <i
+              data-lucide="search"
+              class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500"
+            ></i>
+            <input
+              x-model="genreSearchQuery"
+              type="text"
+              placeholder="Search genres..."
+              class="w-full rounded-lg border border-white/10 bg-ink-800 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-600 focus:border-accent-500/60 focus:outline-none"
+            />
+          </div>
+
           <div class="mb-4 flex items-center gap-2">
             <span class="text-xs text-slate-500">Sort by:</span>
             <button
@@ -1131,7 +1299,6 @@
         </div>
       </div>
     </div>
-
     <!-- ═══════════════════ CODES MODAL ═══════════════════ -->
     <div
       x-show="codesModalOpen"
@@ -1156,6 +1323,40 @@
           </button>
         </div>
         <div class="p-4">
+          <!-- Selected Chips in Modal -->
+          <div
+            class="mb-4 flex flex-wrap gap-2"
+            x-show="_currentCodes().length > 0"
+          >
+            <template x-for="code in _currentCodes()" :key="code">
+              <span
+                class="inline-flex items-center gap-1 rounded-full bg-violet-500/20 border border-violet-500/30 px-2 py-1 text-sm text-violet-200"
+              >
+                <span x-text="code"></span>
+                <button
+                  @click="removeCodeChip(code)"
+                  class="hover:text-white ml-1"
+                >
+                  <i data-lucide="x" class="h-3 w-3"></i>
+                </button>
+              </span>
+            </template>
+          </div>
+
+          <!-- Search Input -->
+          <div class="mb-4 relative">
+            <i
+              data-lucide="search"
+              class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500"
+            ></i>
+            <input
+              x-model="codeSearchQuery"
+              type="text"
+              placeholder="Search codes..."
+              class="w-full rounded-lg border border-white/10 bg-ink-800 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-600 focus:border-accent-500/60 focus:outline-none"
+            />
+          </div>
+
           <div class="mb-4 flex items-center gap-2">
             <span class="text-xs text-slate-500">Sort by:</span>
             <button
@@ -1203,7 +1404,6 @@
         </div>
       </div>
     </div>
-
     <!-- ═══════════════════ DETAIL MODAL ═══════════════════ -->
     <div
       x-show="detail.open"
@@ -1298,7 +1498,6 @@
         </template>
       </div>
     </div>
-
     <!-- ═══════════════════ TOASTS ═══════════════════ -->
     <div
       class="pointer-events-none fixed bottom-4 right-4 z-[60] flex flex-col gap-2"

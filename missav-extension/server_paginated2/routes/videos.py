@@ -83,6 +83,7 @@ def list_videos_endpoint(
     mode: VideoSearchMode = Query("semantic"),
     search_sort: Literal["relevance", "id"] = Query("relevance"),
     min_similarity: Optional[float] = Query(None, ge=0.0, le=1.0),
+    video_ids: Annotated[Optional[List[str]], Query()] = None,
 ):
     return list_videos(
         code,
@@ -98,6 +99,7 @@ def list_videos_endpoint(
         mode,
         search_sort,
         min_similarity,
+        video_ids,
     )
 
 
@@ -161,21 +163,6 @@ def similar_grouped(
     fetch_k: Optional[int] = Query(None, ge=1, le=10000),
     diversity: float = Query(0.0, ge=0.0, le=1.0),
 ):
-    import time
-
-    from db import pool
-
-    t0 = time.perf_counter()
-    with pool.connection() as conn:
-        src = conn.execute(
-            "SELECT embedding, code, episode FROM public.videos WHERE id = %s",
-            (video_id,),
-        ).fetchone()
-    if not src or src["embedding"] is None:
-        raise HTTPException(404, "Source video or embedding not found")
-    from services.utils import to_float_list
-
-    emb = to_float_list(src["embedding"])
     req = GroupedSearchRequest(
         video_id=video_id,
         code=code,
@@ -188,13 +175,16 @@ def similar_grouped(
         diversity=diversity,
         fetch_k=fetch_k,
     )
+    # Pass video_id string instead of pre-fetched embedding
     return grouped_search_core(
         tag="similar_grouped",
         req=req,
-        emb=emb,
+        emb=None,
         limit=limit,
         cursor=cursor,
-        exclude_group=(src["code"], src["episode"]),
+        # We don't know the exclude_group yet, so we pass None.
+        # The service will resolve it.
+        exclude_group=None,
     )
 
 

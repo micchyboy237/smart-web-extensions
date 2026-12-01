@@ -13,17 +13,56 @@
   function logError(...args) {
     console.error("[PTO-CS]", ...args);
   }
-
   // ============================================================
   // CONFIGURATION
   // ============================================================
   const DELAY_BETWEEN_TABS_MS = 800;
   const DELAY_FOR_PAGE_LOAD_MS = 2000;
   const EXCLUDED_FORUM_TEXT = "Non-Pinay Videos";
-
   // ============================================================
   // PAGE STRUCTURE STRATEGIES
   // ============================================================
+
+  // ✅ NEW: Strategy for standard XenForo Struct Item Layout (Popular Today, New Posts, etc.)
+  const StructItemStrategy = {
+    name: "StructItem (Standard XF)",
+    getRows() {
+      // Targets the specific structure found in nsfwph.org popular/new posts
+      return document.querySelectorAll(".structItem.structItem--thread");
+    },
+    getForumName(row) {
+      // Forum name is usually in .structItem-minor -> .mc-fl-feedSourceLink or similar
+      const forumLink =
+        row.querySelector(".mc-fl-feedSourceLink") ||
+        row.querySelector(".structItem-parts a[href^='/forums/']");
+      return forumLink ? forumLink.textContent.trim() : "";
+    },
+    getTitleLink(row) {
+      // Title is in .structItem-title -> a
+      return row.querySelector(".structItem-title a");
+    },
+    getNextButton() {
+      return document.querySelector(
+        "a.pageNav-jump--next, a.pageNavSimple-el--next",
+      );
+    },
+    isValidRow(row) {
+      const titleLink = this.getTitleLink(row);
+      return titleLink && titleLink.getAttribute("href");
+    },
+    getTimestamp(row) {
+      // Try data-fl-date first (often present in custom builds), then time.u-dt
+      if (row.dataset.flDate) {
+        return parseInt(row.dataset.flDate, 10);
+      }
+      const timeEl = row.querySelector("time.u-dt");
+      if (timeEl && timeEl.dataset.timestamp) {
+        return parseInt(timeEl.dataset.timestamp, 10);
+      }
+      return null;
+    },
+  };
+
   const Structure1Strategy = {
     name: "Structure1 (Block Rows)",
     getRows() {
@@ -125,8 +164,23 @@
     },
   };
   const StrategyRegistry = {
-    strategies: [Structure1Strategy, Structure2Strategy, DataListStrategy],
+    // ✅ UPDATED: Added StructItemStrategy to the list
+    strategies: [
+      StructItemStrategy,
+      Structure1Strategy,
+      Structure2Strategy,
+      DataListStrategy,
+    ],
     detect() {
+      // ✅ UPDATED: Check for StructItem first as it's the most common modern XF layout
+      const structItems = StructItemStrategy.getRows();
+      if (structItems.length > 0) {
+        log(
+          `📋 Detected page structure: ${StructItemStrategy.name} (${structItems.length} items)`,
+        );
+        return StructItemStrategy;
+      }
+
       const dataListRows = DataListStrategy.getRows();
       if (dataListRows.length > 0) {
         log(
@@ -144,8 +198,8 @@
         log(`📋 Detected page structure: ${Structure2Strategy.name}`);
         return Structure2Strategy;
       }
-      log("⚠️ No rows detected, defaulting to Structure1");
-      return Structure1Strategy;
+      log("⚠️ No rows detected, defaulting to StructItem");
+      return StructItemStrategy;
     },
     setStrategy(strategyName) {
       const strategy = this.strategies.find((s) =>
@@ -158,7 +212,6 @@
       return this.detect();
     },
   };
-
   // ============================================================
   // STATE
   // ============================================================
@@ -175,11 +228,9 @@
   let currentPanelType = "structured";
   let daysBackFilter = 0;
   let autoTriggerReaction = false;
-
   // ============================================================
   // STORAGE HELPERS (Consolidated to chrome.storage.local)
   // ============================================================
-
   /**
    * Loads all panel settings from chrome.storage.local
    */
@@ -204,7 +255,6 @@
       logWarn("Failed to load settings:", e);
     }
   }
-
   /**
    * Saves current panel settings to chrome.storage.local
    */
@@ -222,7 +272,6 @@
       logWarn("Failed to save settings:", e);
     }
   }
-
   // ============================================================
   // DATE FILTERING HELPER
   // ============================================================
@@ -234,13 +283,11 @@
     const cutoffTime = now - daysBack * 24 * 60 * 60; // daysBack days in seconds
     return timestamp >= cutoffTime;
   }
-
   // ============================================================
   // COMMUNICATION WITH BACKGROUND WORKER
   // ============================================================
   async function checkAndOpenTab(url) {
     log("📡 [REQ] Sending CHECK_AND_OPEN to background:", url);
-
     // ✅ NEW: Extract thread start date if on a thread page
     let threadTimestamp = null;
     if (isThreadsPage()) {
@@ -250,7 +297,6 @@
         log(`📅 Found thread timestamp in header: ${threadTimestamp}`);
       }
     }
-
     return new Promise((resolve) => {
       chrome.runtime.sendMessage(
         {
@@ -275,7 +321,6 @@
       );
     });
   }
-
   async function getStats() {
     return new Promise((resolve) => {
       chrome.runtime.sendMessage({ type: "GET_STATS" }, (response) => {
@@ -283,7 +328,6 @@
       });
     });
   }
-
   // ============================================================
   // PANEL DETECTION & CREATION
   // ============================================================
@@ -293,14 +337,11 @@
       /\/posts\/\d+/.test(window.location.href)
     );
   }
-
   async function createPanel() {
     // ✅ Load settings first
     await loadPanelSettings();
-
     const panel = document.createElement("div");
     panel.id = "pto-panel";
-
     if (isThreadsPage()) {
       currentPanelType = "threads";
       panel.innerHTML = await loadThreadsPanelHTML();
@@ -310,10 +351,8 @@
       panel.innerHTML = await loadStructuredPanelHTML();
       setupStructuredPanel(panel);
     }
-
     document.body.appendChild(panel);
   }
-
   async function loadStructuredPanelHTML() {
     // In production, this would fetch from panel-structured.html
     // For now, we'll use inline HTML
@@ -366,7 +405,6 @@
       </div>
     `;
   }
-
   async function loadThreadsPanelHTML() {
     return `
       <div class="pto-panel-content">
@@ -399,7 +437,6 @@
       </div>
     `;
   }
-
   function setupStructuredPanel(panel) {
     panel
       .querySelector(".pto-start-btn")
@@ -447,14 +484,12 @@
       updateAvailableCount();
     }, 500);
   }
-
   function setupThreadsPanel(panel) {
     // Fire and forget, or handle promise if needed
     analyzeThreadContent(panel).catch((err) => {
       logError("Failed to analyze thread:", err);
       updateStatus("Error analyzing thread");
     });
-
     // ✅ NEW: Auto-reaction toggle listener
     const autoReactionToggle = panel.querySelector(".pto-auto-reaction-toggle");
     if (autoReactionToggle) {
@@ -464,7 +499,6 @@
           `🔄 Auto-trigger reaction: ${autoTriggerReaction ? "ENABLED" : "DISABLED"}`,
         );
         await savePanelSettings();
-
         // If enabled and no reaction yet, trigger immediately
         if (autoTriggerReaction) {
           const reactionInfo = await getReactionInfo();
@@ -480,31 +514,24 @@
       });
     }
   }
-
   // ============================================================
   // THREADS PANEL FUNCTIONALITY
   // ============================================================
   async function analyzeThreadContent(panel) {
     updateStatus("Analyzing thread content...");
-
     try {
       // Get reaction info (includes video detection now)
       const reactionInfo = await getReactionInfo();
-
       // ✅ NEW: Extract and display video information
       updateVideoInfo(panel, reactionInfo);
-
       updateBbCodeBlocks(panel, null);
       updateReactionInfo(panel, reactionInfo);
-
       const reactionsToShow = reactionInfo.hasReaction
         ? reactionInfo.requiredReactions.filter(
             (r) => r.id !== reactionInfo.currentReaction.id,
           )
         : reactionInfo.requiredReactions;
-
       showReactionButtons(panel, reactionsToShow, reactionInfo.currentReaction);
-
       // Auto-trigger first reaction if enabled
       if (
         autoTriggerReaction &&
@@ -516,12 +543,10 @@
           `🎯 [AUTO-REACT] Triggering first reaction: ${firstReaction.title}`,
         );
         updateStatus(`Auto-triggering: ${firstReaction.title}...`);
-
         await sleep(500);
         await triggerReaction(firstReaction.href, firstReaction.id);
         return;
       }
-
       // Update status
       if (reactionInfo.hasReaction) {
         updateStatus(`Ready (Reacted: ${reactionInfo.currentReaction.title})`);
@@ -533,7 +558,6 @@
       updateStatus("Error analyzing thread");
     }
   }
-
   /**
    * Dynamically waits for the .reactTooltip to appear using MutationObserver.
    * This is significantly faster and more reliable than a static setTimeout.
@@ -600,7 +624,6 @@
       }, maxWaitMs);
     });
   }
-
   async function getReactionInfo() {
     const mainPost =
       document.querySelector(".js-post:first-of-type") ||
@@ -609,15 +632,12 @@
     let currentReaction = null;
     let availableReactions = [];
     let requiredReactions = [];
-
     // ✅ NEW: Video detection
     let videoDetails = [];
     const videoElements = document.querySelectorAll("video");
     const hasVideoElement = videoElements.length > 0;
-
     log(`🔍 [THREAD-ANALYSIS] Main post element found: ${!!mainPost}`);
     log(`🎥 [THREAD-ANALYSIS] Found ${videoElements.length} video elements`);
-
     // Extract video details
     videoElements.forEach((video, index) => {
       const src =
@@ -626,7 +646,6 @@
       const duration = video.duration || 0;
       const width = video.videoWidth || 0;
       const height = video.videoHeight || 0;
-
       // Try to find parent container for context
       const parentBlock =
         video.closest(".bbCodeBlock") ||
@@ -637,7 +656,6 @@
           ? "BBCode Block"
           : "Message Body"
         : "Unknown";
-
       videoDetails.push({
         index: index + 1,
         src: src.substring(0, 100), // Truncate long URLs
@@ -648,7 +666,6 @@
         element: video,
       });
     });
-
     if (!mainPost) {
       return {
         hasReaction,
@@ -660,7 +677,6 @@
         videoDetails: videoDetails,
       };
     }
-
     // Check if user has already reacted
     const reactedButton = mainPost.querySelector("a.reaction.has-reaction");
     if (reactedButton) {
@@ -673,14 +689,12 @@
         `✅ [THREAD-ANALYSIS] Existing reaction detected: ID=${currentReaction.id}`,
       );
     }
-
     // Find tooltip or fallback to action bar
     let triggerBtn = mainPost.querySelector("a.reaction:not(.has-reaction)");
     if (!triggerBtn && reactedButton) {
       triggerBtn = reactedButton;
       log(`ℹ️ [THREAD-ANALYSIS] Using reacted button to trigger tooltip`);
     }
-
     const reactTooltip = await findReactTooltipDynamic(triggerBtn, 5000);
     if (reactTooltip) {
       const reactionLinks = reactTooltip.querySelectorAll("a.reaction");
@@ -722,7 +736,6 @@
         `ℹ️ [THREAD-ANALYSIS] Fallback scraped ${availableReactions.length} reactions from action bar`,
       );
     }
-
     // Get hidden content requirements
     const mainArticle = document.querySelector(".message--article");
     if (mainArticle) {
@@ -752,15 +765,12 @@
         );
       }
     }
-
     if (requiredReactions.length === 0 && availableReactions.length > 0) {
       requiredReactions = [...availableReactions];
     }
-
     log(
       `📊 [THREAD-ANALYSIS] Summary: hasReaction=${hasReaction}, videos=${videoDetails.length}, required=${requiredReactions.length}, available=${availableReactions.length}`,
     );
-
     return {
       hasReaction,
       currentReaction,
@@ -771,17 +781,14 @@
       videoDetails: videoDetails,
     };
   }
-
   function updateVideoInfo(panel, reactionInfo) {
     const container = panel.querySelector(".pto-video-list");
     if (!container) return;
-
     if (!reactionInfo.hasVideo || reactionInfo.videoCount === 0) {
       container.innerHTML =
         '<p style="color:#aaa;font-size:12px;">No videos detected</p>';
       return;
     }
-
     let html = "";
     reactionInfo.videoDetails.forEach((video, index) => {
       // Format duration
@@ -791,7 +798,6 @@
         video.duration > 0
           ? `${minutes}:${seconds.toString().padStart(2, "0")}`
           : "Unknown";
-
       html += `
         <div class="pto-video-item" style="margin-bottom:8px;padding:8px;background:#16213e;border-radius:4px;border-left: 3px solid #4caf50;">
           <div style="font-size:11px;color:#4caf50;margin-bottom:4px;font-weight:bold;">
@@ -810,10 +816,8 @@
         </div>
       `;
     });
-
     container.innerHTML = html;
   }
-
   function updateBbCodeBlocks(panel, bbCodeBlocks) {
     const container = panel.querySelector(".pto-bbcode-list");
     if (!container) return;
@@ -857,7 +861,6 @@
     });
     container.innerHTML = html;
   }
-
   function updateReactionInfo(panel, reactionInfo) {
     const container = panel.querySelector(".pto-reaction-info");
     if (!container) return;
@@ -876,7 +879,6 @@
       `;
     }
   }
-
   function showReactionButtons(
     panel,
     availableReactions,
@@ -912,7 +914,6 @@
       });
     });
   }
-
   async function triggerReaction(href, reactionId) {
     log(`🎯 Triggering reaction: ${reactionId} via ${href}`);
     updateStatus("Triggering reaction...");
@@ -939,7 +940,6 @@
       updateStatus("Failed to trigger reaction");
     }
   }
-
   // ============================================================
   // STRUCTURED PANEL FUNCTIONS (existing logic)
   // ============================================================
@@ -949,7 +949,6 @@
       el.textContent = currentStrategy.name;
     }
   }
-
   function countAvailableRows() {
     if (!currentStrategy) {
       currentStrategy = StrategyRegistry.detect();
@@ -961,6 +960,8 @@
         !DataListStrategy.getForumName(row).includes(EXCLUDED_FORUM_TEXT) &&
         isWithinDaysBack(DataListStrategy.getTimestamp(row), daysBackFilter),
     ).length;
+
+    // ✅ UPDATED: Use currentStrategy which might now be StructItemStrategy
     const rows = currentStrategy.getRows();
     let available = 0;
     let excluded = 0;
@@ -988,7 +989,6 @@
       mainStrategyAvailable: available,
     };
   }
-
   function updateAvailableCount() {
     const countEl = document.querySelector(".pto-available-count");
     if (!countEl) return;
@@ -1002,7 +1002,6 @@
     }
     countEl.textContent = displayText;
   }
-
   function appendDebugLog(msg) {
     if (!DEBUG) return;
     const logEl = document.querySelector(".pto-debug-log");
@@ -1014,7 +1013,6 @@
     logEl.textContent += `[${time}] ${msg}\n`;
     logEl.scrollTop = logEl.scrollHeight;
   }
-
   function highlightRow(rowElement) {
     const prev = document.querySelector(".pto-active-row");
     if (prev) prev.classList.remove("pto-active-row");
@@ -1023,12 +1021,10 @@
       rowElement.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }
-
   function clearHighlight() {
     const active = document.querySelector(".pto-active-row");
     if (active) active.classList.remove("pto-active-row");
   }
-
   // ============================================================
   // CORE LOGIC (existing)
   // ============================================================
@@ -1090,7 +1086,6 @@
       await processCurrentPage();
     }
   }
-
   function stopProcess() {
     isRunning = false;
     clearHighlight();
@@ -1100,7 +1095,6 @@
     updateStatus(summary);
     toggleButtons(false);
   }
-
   async function processDataListRows() {
     if (!isRunning) return;
     const rows = DataListStrategy.getRows();
@@ -1173,7 +1167,6 @@
     log(`✅ Data list processing complete. Opened: ${openedCount}`);
     appendDebugLog(`DATALIST | Complete | opened=${openedCount}`);
   }
-
   async function processCurrentPage() {
     if (!isRunning || (useTargetLimit && openedCount >= targetCount)) {
       if (useTargetLimit && openedCount >= targetCount) {
@@ -1279,7 +1272,6 @@
       }
     }
   }
-
   // ============================================================
   // UTILITIES
   // ============================================================
@@ -1291,13 +1283,18 @@
       let checks = 0;
       const checkInterval = setInterval(() => {
         checks++;
+        // ✅ UPDATED: Also check for structItemContainer
         const rows1 = document.querySelectorAll(
           "li.block-row.js-inlineModContainer",
         );
         const rows2 = document.querySelectorAll(
           "article.message--articlePreview.js-inlineModContainer",
         );
-        if (rows1.length > 0 || rows2.length > 0) {
+        const rows3 = document.querySelectorAll(
+          ".structItem.structItem--thread",
+        );
+
+        if (rows1.length > 0 || rows2.length > 0 || rows3.length > 0) {
           log(`📃 Page load confirmed after ${checks} checks`);
           clearInterval(checkInterval);
           resolve();
@@ -1339,7 +1336,6 @@
     div.textContent = text;
     return div.innerHTML;
   }
-
   // Initialize
   createPanel();
 })();

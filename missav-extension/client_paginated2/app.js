@@ -314,22 +314,6 @@ function app() {
       );
     },
     // ── actions ──
-    onQueryInput() {
-      clearTimeout(this._deb);
-      this._deb = setTimeout(() => {
-        if (this.mode === "clustered") {
-          this.lastQuery = this.query.trim();
-          this.syncURL();
-          this.fetchClustered();
-          return;
-        }
-        if (this.query.trim()) {
-          this.doSearch();
-        } else if (this.mode === "search" || this.mode === "similar") {
-          this.doBrowse();
-        }
-      }, 400);
-    },
     doSearch() {
       const q = this.query.trim();
       if (!q) {
