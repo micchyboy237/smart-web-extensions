@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MissAV Video Details Ingestor",
-  "version": "1.3.5",
+  "version": "2.0.0",
   "permissions": ["tabs", "activeTab", "storage", "scripting"],
   "host_permissions": ["https://missav.ws/*", "http://127.0.0.1:9001/*"],
   "background": {
@@ -10,7 +10,11 @@
   "content_scripts": [
     {
       "matches": ["https://missav.ws/*"],
-      "js": ["content_search.js", "content_single.js"],
+      "js": [
+        "content_search_by_code.js",
+        "content_search_by_query.js",
+        "content_single.js"
+      ],
       "run_at": "document_idle"
     }
   ],

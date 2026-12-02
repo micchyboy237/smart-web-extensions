@@ -469,7 +469,7 @@ def list_videos(
     conds: List[str] = []
     apply_filters(req, params, conds)
     _VLIST_FIELDS = {
-        "id": "id",
+        "id": "id, video_id",
         "summary": "id, code, episode, title, release_date, complete",
         "full": "id, title, details, url, code, episode, release_date, genres, thumbnail, preview",
     }

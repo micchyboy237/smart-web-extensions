@@ -1,6 +1,6 @@
 ================================================================================
 POSTGRESQL DATABASE SCHEMA & METADATA CONTEXT
-Generated: 2026-12-01T23:52:00.841165
+Generated: 2026-12-02T13:31:57.163859
 ================================================================================
 
 ## DATABASE OVERVIEW
@@ -161,7 +161,7 @@ CREATE TABLE "public"."topics" (
 - `topics_pkey` [UNIQUE] [PRIMARY]: CREATE UNIQUE INDEX topics_pkey ON public.topics USING btree (id)
 - `topics_run_id_topic_id_key` [UNIQUE]: CREATE UNIQUE INDEX topics_run_id_topic_id_key ON public.topics USING btree (run_id, topic_id)
 
-### Table: public.videos (119487 rows)
+### Table: public.videos (149254 rows)
 ```sql
 CREATE TABLE "public"."videos" (
     "id" text NOT NULL,
@@ -318,7 +318,7 @@ CREATE TABLE "public"."videos" (
 ### Table: videos (first 3 rows)
 | id | embedding | url | code | episode | video_id | title | thumbnail | preview | details | release_date | created_at | updated_at | genres |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| jav-121zg60 | [0.024844231,0.036230396,-0.057632126,0.030446848,… | https://missav.ws/dm31/en/jrze-101 | jrze | 101 | jrze-101 | First Shooting Married Woman Document Miki Akai | https://fourhoi.com/jrze-101/cover-n.jpg | https://fourhoi.com/jrze-101/preview.mp4 | The "customer telephone counter" that accompanies… | 2022-02-10 11:00:54+08 | 2026-11-22 23:29:26.510272+08 | 2026-11-22 23:33:19.556819+08 | {"Mature Woman",Wife,Documentary,Individual,Creamp… |
-| jav-12lynjy | [-0.013167686,-0.018964801,-0.00018767214,0.047806… | https://missav.ws/dm31/en/jrze-103 | jrze | 103 | jrze-103 | First Shooting Married Woman Document Ayaka Nakaya… | https://fourhoi.com/jrze-103/cover-n.jpg | https://fourhoi.com/jrze-103/preview.mp4 | "I wasn't very good at watching AV when I was thin… | 2022-02-24 11:00:39+08 | 2026-11-22 23:29:26.510272+08 | 2026-11-22 23:33:19.556819+08 | {"Mature Woman",Wife,Documentary,Individual,Creamp… |
-| jav-12vy98x | [-0.004798218,-0.007885197,0.0048622144,0.00825408… | https://missav.ws/dm31/en/jrze-102 | jrze | 102 | jrze-102 | First Shooting Married Woman Document Kaori Asakos… | https://fourhoi.com/jrze-102/cover-n.jpg | https://fourhoi.com/jrze-102/preview.mp4 | "I never thought that I could feel the synchroniza… | 2022-02-17 11:00:34+08 | 2026-11-22 23:29:26.510272+08 | 2026-11-22 23:33:19.556819+08 | {"Mature Woman",Wife,Documentary,Individual,Creamp… |
+| jav-17bau1n | [0.0128762815,0.019934531,-0.019246321,0.038380355… | https://missav.ws/en/ksbj-397-uncensored-leak | ksbj | 397 | ksbj-397-uncensored-leak | Garbage room x delinquent woman. Body payment at t… | https://fourhoi.com/ksbj-397-uncensored-leak/cover… | https://fourhoi.com/ksbj-397-uncensored-leak/previ… | Rio, a part-time worker, has had her shifts cut, h… | 2025-09-13 00:00:00+08 | 2026-11-21 19:16:45.715176+08 | 2026-11-21 19:21:01.589979+08 | {"Uncensored leak","Naked Apron","Pretty Girl","Bi… |
+| jav-5g2ng9 | [0.051795557,0.0032475956,-0.025151504,0.04636372,… | https://missav.ws/en/ksbj-396 | ksbj | 396 | ksbj-396 | 25 Best POV Videos of Unfaithful Wives Getting Fuc… | https://fourhoi.com/ksbj-396/cover-n.jpg | https://fourhoi.com/ksbj-396/preview.mp4 | This is a record of the rendezvous of 25 beautiful… | 2025-09-13 00:00:00+08 | 2026-11-21 19:16:45.715176+08 | 2026-11-21 19:21:01.589979+08 | {"Mature Woman",Wife,Selfie,Collection,"4 Hours Or… |
+| jav-5631ra | [0.0109503595,0.018833654,-0.018839246,0.041665193… | https://missav.ws/en/ksbj-397 | ksbj | 397 | ksbj-397 | Garbage room x delinquent woman. Body payment at t… | https://fourhoi.com/ksbj-397/cover-n.jpg | https://fourhoi.com/ksbj-397/preview.mp4 | Rio, a part-time worker, has had her shifts cut, h… | 2025-09-13 00:00:00+08 | 2026-11-21 19:16:45.715176+08 | 2026-11-21 19:21:01.589979+08 | {"Naked Apron","Pretty Girl","Big Breasts",Shaving… |
 ================================================================================

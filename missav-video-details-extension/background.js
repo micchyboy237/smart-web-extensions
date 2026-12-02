@@ -1,4 +1,4 @@
-// Jet_Apps/web-extensions/smart-web-extensions/missav-video-opener-extension/background.js
+// Jet_Apps/web-extensions/smart-web-extensions/missav-video-details-extension/background.js
 const LOG_PREFIX = "[MissAV-BG]";
 const SERVER_URL = "http://127.0.0.1:9001";
 const INGEST_ENDPOINT = `${SERVER_URL}/ingest`;
@@ -7,6 +7,7 @@ const MAX_RETRIES_PER_VIDEO = 3;
 const INGEST_CHUNK_SIZE = 100; // NEW: auto-ingest threshold + server chunk size
 const INCOMPLETE_QUEUE_KEY = "pendingIncompleteIngestQueue"; // NEW
 const COMPLETE_QUEUE_KEY = "pendingCompleteIngestQueue"; // NEW
+
 const DEFAULT_STATE = {
   isRunning: false,
   code: null,
@@ -29,6 +30,7 @@ const DEFAULT_STATE = {
   tabOpenDelay: 500,
   maxConcurrentTabs: 20,
 };
+
 let processingState = { ...DEFAULT_STATE };
 let videoUrlQueue = [];
 let pageUrlQueue = [];
@@ -37,18 +39,22 @@ let localActiveTabCount = 0;
 let existingVideoIds = new Set();
 let retryCounts = new Map();
 let lastPendingIdsPreview = [];
+
 // NEW: serialize all reads/writes to the two queues so concurrent messages
 // (many search-page tabs + video tabs finishing at once) cannot clobber each other.
 let ingestLock = Promise.resolve();
+
 function withIngestLock(fn) {
   const run = ingestLock.then(fn, fn);
   ingestLock = run.catch(() => {});
   return run;
 }
+
 const DEBUG = true;
 function log(...args) {
   if (DEBUG) console.log(LOG_PREFIX, ...args);
 }
+
 function logState(state, label) {
   if (!DEBUG) return;
   console.groupCollapsed(`${LOG_PREFIX} state: ${label}`);
@@ -72,6 +78,7 @@ function logState(state, label) {
   });
   console.groupEnd();
 }
+
 async function getProcessingState() {
   return new Promise((resolve) => {
     chrome.storage.local.get(["processingState"], (result) => {
@@ -80,6 +87,7 @@ async function getProcessingState() {
     });
   });
 }
+
 async function saveProcessingState(state, reason = "") {
   processingState = state;
   if (DEBUG && reason) log(`saveProcessingState (${reason})`);
@@ -87,6 +95,7 @@ async function saveProcessingState(state, reason = "") {
     chrome.storage.local.set({ processingState: state }, () => resolve());
   });
 }
+
 function updateBadge(state) {
   if (state.isRunning) {
     chrome.action.setBadgeText({
@@ -97,6 +106,7 @@ function updateBadge(state) {
     chrome.action.setBadgeText({ text: "" });
   }
 }
+
 // ---------- Two-queue helpers ----------
 function _getQueues() {
   return new Promise((resolve) => {
@@ -111,6 +121,7 @@ function _getQueues() {
     );
   });
 }
+
 function _setQueues({ incomplete, complete }) {
   return new Promise((resolve) => {
     const payload = {};
@@ -119,9 +130,11 @@ function _setQueues({ incomplete, complete }) {
     chrome.storage.local.set(payload, () => resolve());
   });
 }
+
 async function _clearAllQueues() {
   return _setQueues({ incomplete: [], complete: [] });
 }
+
 async function _refreshPendingPreview() {
   const { incomplete, complete } = await _getQueues();
   // Preview the most-recent 8 from the complete queue (more enriched), then incomplete.
@@ -133,6 +146,7 @@ async function _refreshPendingPreview() {
     pendingIngestCount: incomplete.length + complete.length,
   };
 }
+
 async function _syncCountsIntoState(reason = "") {
   const counts = await _refreshPendingPreview();
   let state = await getProcessingState();
@@ -144,6 +158,7 @@ async function _syncCountsIntoState(reason = "") {
   chrome.runtime.sendMessage({ action: "updatePanel", state }).catch(() => {});
   return state;
 }
+
 // ---------- Auto-ingest: drains a single queue in chunks of INGEST_CHUNK_SIZE ----------
 async function _drainQueue(queueKey, label) {
   return withIngestLock(async () => {
@@ -153,11 +168,13 @@ async function _drainQueue(queueKey, label) {
       log(`_drainQueue(${label}): empty, nothing to do`);
       return { inserted: 0, updated: 0, skipped: 0, drained: 0 };
     }
+
     log(`_drainQueue(${label}): draining ${queue.length} items`);
     let inserted = 0,
       updated = 0,
       skipped = 0,
       drained = 0;
+
     // Take a stable snapshot; clear the queue up front so concurrent appends
     // during the POSTs land in the *next* batch, not this one.
     const batch = queue.slice();
@@ -166,6 +183,7 @@ async function _drainQueue(queueKey, label) {
     } else {
       await _setQueues({ complete: [] });
     }
+
     for (let i = 0; i < batch.length; i += INGEST_CHUNK_SIZE) {
       const chunk = batch.slice(i, i + INGEST_CHUNK_SIZE);
       log(
@@ -192,6 +210,7 @@ async function _drainQueue(queueKey, label) {
         break;
       }
     }
+
     // Update cumulative counters.
     let state = await getProcessingState();
     state.ingestedCount = (state.ingestedCount || 0) + inserted + updated;
@@ -211,6 +230,7 @@ async function _drainQueue(queueKey, label) {
     return { inserted, updated, skipped, drained };
   });
 }
+
 // Threshold check: if either queue is at/over INGEST_CHUNK_SIZE, drain it.
 async function maybeAutoIngest() {
   const { incomplete, complete } = await _getQueues();
@@ -227,12 +247,14 @@ async function maybeAutoIngest() {
     await _drainQueue(COMPLETE_QUEUE_KEY, "complete");
   }
 }
+
 // Final flush: drain whatever remains in both queues (called at run end).
 async function flushAllQueues() {
   log("flushAllQueues: final flush of both queues");
   await _drainQueue(INCOMPLETE_QUEUE_KEY, "incomplete");
   await _drainQueue(COMPLETE_QUEUE_KEY, "complete");
 }
+
 async function fetchExistingVideoIds(code) {
   if (!code) return new Set();
   log(`fetchExistingVideoIds code=${code} …`);
@@ -268,6 +290,7 @@ async function fetchExistingVideoIds(code) {
   log(`fetchExistingVideoIds: ${ids.size} existing complete IDs for ${code}`);
   return ids;
 }
+
 // ---------------------------------------------------------------------------
 // Tab lifecycle
 // ---------------------------------------------------------------------------
@@ -307,6 +330,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     }, pendingInfo.waitTime);
   }
 });
+
 async function processQueues() {
   const state = await getProcessingState();
   if (
@@ -321,8 +345,10 @@ async function processQueues() {
     log(`processQueues: shouldStop=true, not launching new tabs`);
     return;
   }
+
   const capacity = state.maxConcurrentTabs - localActiveTabCount;
   if (capacity <= 0) return;
+
   let urlToOpen = null,
     source = null;
   if (pageUrlQueue.length > 0) {
@@ -332,6 +358,7 @@ async function processQueues() {
     urlToOpen = videoUrlQueue.shift();
     source = "videoQueue";
   }
+
   if (urlToOpen) {
     log(
       `processQueues: opening [${source}] ${urlToOpen} (active=${localActiveTabCount + 1})`,
@@ -372,6 +399,7 @@ async function processQueues() {
     }
   }
 }
+
 chrome.action.onClicked.addListener(async (tab) => {
   log(`action clicked on tab ${tab.id}`);
   const state = await getProcessingState();
@@ -379,6 +407,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     .sendMessage(tab.id, { action: "forceShowPanel", state })
     .catch(() => {});
 });
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   log(
     `→ message: ${message?.action} from tab ${sender?.tab?.id} url=${sender?.tab?.url}`,
@@ -386,6 +415,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handleMessage(message, sender, sendResponse);
   return true;
 });
+
 async function handleMessage(message, sender, sendResponse) {
   if (message.action === "toggleState") {
     let state = await getProcessingState();
@@ -402,49 +432,97 @@ async function handleMessage(message, sender, sendResponse) {
       sendResponse({ success: true, isRunning: false });
       return;
     }
+
     const tabId = sender.tab?.id;
     if (!tabId) {
       sendResponse({ success: false, error: "No tab context" });
       return;
     }
     const url = sender.tab.url;
-    const searchMatch = url.match(/\/en\/search\/([a-zA-Z0-9]+)-/);
-    if (!searchMatch) {
-      sendResponse({ success: false, error: "Not on search page" });
+
+    // Detect if Code Search or Query Search
+    const path = new URL(url).pathname;
+    const segments = path.split("/").filter((s) => s);
+    const lastSegment = segments[segments.length - 1];
+
+    let isCodeSearch = false;
+    let codeOrQuery = null;
+    let pageNum = 1;
+
+    if (path.includes("/en/search/")) {
+      if (lastSegment && lastSegment.endsWith("-")) {
+        // Code Search
+        isCodeSearch = true;
+        codeOrQuery = lastSegment.slice(0, -1); // Remove trailing '-'
+        const pageMatch = url.match(/[?&]page=(\d+)/);
+        if (pageMatch) pageNum = parseInt(pageMatch[1]);
+      } else if (lastSegment) {
+        // Query Search
+        codeOrQuery = decodeURIComponent(lastSegment);
+      }
+    }
+
+    if (!codeOrQuery) {
+      sendResponse({ success: false, error: "Not on a valid search page" });
       return;
     }
-    const code = searchMatch[1];
-    const pageMatch = url.match(/[?&]page=(\d+)/);
-    const pageNum = pageMatch ? parseInt(pageMatch[1]) : 1;
-    log(`toggleState: START code=${code} startPage=${pageNum}`);
+
+    log(
+      `toggleState: START ${isCodeSearch ? "CODE" : "QUERY"}="${codeOrQuery}"`,
+    );
+
     localActiveTabCount = 0;
     retryCounts = new Map();
     lastPendingIdsPreview = [];
-    existingVideoIds = await fetchExistingVideoIds(code);
+
+    // Fetch existing IDs only if it's a code search (efficient)
+    // For query search, we skip pre-fetching existing IDs to avoid complex server queries
+    if (isCodeSearch) {
+      existingVideoIds = await fetchExistingVideoIds(codeOrQuery);
+    } else {
+      existingVideoIds = new Set();
+      log(
+        "Query search: Skipping existing ID prefetch (not supported by simple code filter)",
+      );
+    }
+
     state = {
       ...DEFAULT_STATE,
       isRunning: true,
-      code: code,
+      code: codeOrQuery, // Stores either code or query string
       currentPage: pageNum,
       shouldStop: false,
       openVideos: state.openVideos,
     };
+
     videoUrlQueue = [];
     pageUrlQueue = [];
     await _clearAllQueues();
     await saveProcessingState(state, "toggle start");
     await _syncCountsIntoState("after start");
     logState(state, "after start");
-    chrome.tabs.sendMessage(tabId, {
-      action: "initializeBatchProcess",
-      code: state.code,
-      pageNum: state.currentPage,
-      tabId,
-      state,
-    });
+
+    if (isCodeSearch) {
+      chrome.tabs.sendMessage(tabId, {
+        action: "initializeBatchProcess",
+        code: state.code,
+        pageNum: state.currentPage,
+        tabId,
+        state,
+      });
+    } else {
+      chrome.tabs.sendMessage(tabId, {
+        action: "initializeQueryProcess",
+        query: state.code,
+        tabId,
+        state,
+      });
+    }
+
     sendResponse({ success: true, isRunning: true });
     return;
   }
+
   if (message.action === "updateSettings") {
     let state = await getProcessingState();
     state = { ...state, ...message.updates };
@@ -453,6 +531,7 @@ async function handleMessage(message, sender, sendResponse) {
     sendResponse({ success: true, state });
     return;
   }
+
   if (message.action === "setPageQueue") {
     const { pageUrls, totalPages } = message;
     let state = await getProcessingState();
@@ -467,6 +546,7 @@ async function handleMessage(message, sender, sendResponse) {
     sendResponse({ success: true });
     return;
   }
+
   if (message.action === "extractedVideos") {
     const { items, pageNum } = message;
     let state = await getProcessingState();
@@ -480,6 +560,7 @@ async function handleMessage(message, sender, sendResponse) {
     log(
       `extractedVideos: new=${newItems.length} skippedExisting=${items.length - newItems.length}`,
     );
+
     // 2) openVideos → enqueue video URLs for enrichment.
     if (state.openVideos && newItems.length > 0) {
       const urls = newItems.map((i) => i.url).filter(Boolean);
@@ -489,6 +570,7 @@ async function handleMessage(message, sender, sendResponse) {
         `extractedVideos: videoQueue=${videoUrlQueue.length}, totalVideosOpened=${state.totalVideosOpened}`,
       );
     }
+
     // 3) Append to INCOMPLETE queue (deduped against existing incomplete AND complete).
     if (newItems.length > 0) {
       await withIngestLock(async () => {
@@ -506,12 +588,14 @@ async function handleMessage(message, sender, sendResponse) {
         }
       });
     }
+
     // 4) Live progress + auto-ingest threshold check.
     state.totalPagesProcessed += 1;
     state.collectedCount = (state.collectedCount || 0) + newItems.length;
     await saveProcessingState(state, "extractedVideos");
     await _syncCountsIntoState("after extractedVideos");
     await maybeAutoIngest();
+
     if (sender.tab && sender.tab.id) {
       chrome.tabs
         .sendMessage(sender.tab.id, {
@@ -524,6 +608,7 @@ async function handleMessage(message, sender, sendResponse) {
     sendResponse({ success: true });
     return;
   }
+
   if (message.action === "videoCompleted") {
     const { metadata } = message;
     if (!metadata || !metadata.id) {
@@ -558,6 +643,7 @@ async function handleMessage(message, sender, sendResponse) {
         `videoCompleted: incomplete ${incomplete.length}→${filteredIncomplete.length} (removed=${removedFromIncomplete}), complete ${complete.length}→${nextComplete.length}`,
       );
     });
+
     let state = await getProcessingState();
     state.collectedCount = (state.collectedCount || 0) + 1;
     await saveProcessingState(state, "videoCompleted");
@@ -566,6 +652,7 @@ async function handleMessage(message, sender, sendResponse) {
     sendResponse({ success: true });
     return true;
   }
+
   if (message.action === "markVideoIncomplete") {
     const { videoId, url } = message;
     if (!videoId) {
@@ -603,6 +690,7 @@ async function handleMessage(message, sender, sendResponse) {
     })();
     return true;
   }
+
   if (message.action === "getProcessingState") {
     const state = await getProcessingState();
     const counts = await _refreshPendingPreview();
@@ -612,6 +700,7 @@ async function handleMessage(message, sender, sendResponse) {
     sendResponse({ state, pendingIds: lastPendingIdsPreview });
     return;
   }
+
   if (message.action === "triggerBatchIngest") {
     log("triggerBatchIngest: invoked → flush both queues");
     try {
@@ -630,6 +719,7 @@ async function handleMessage(message, sender, sendResponse) {
     return true;
   }
 }
+
 async function ingestBatchToServer(videoDataArray) {
   const payload = { items: videoDataArray, upsert: true };
   log(
