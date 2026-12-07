@@ -1,7 +1,10 @@
-WITH params AS (
-    SELECT ARRAY['sprd', 'juq']::text[] AS codes
-)
-
+CREATE OR REPLACE FUNCTION get_video_stats(p_codes text[])
+RETURNS TABLE (
+    code text,
+    with_full_details bigint,
+    total_videos bigint,
+    pct_with_full_details numeric
+) AS $$
 SELECT
     v.code,
     COUNT(*) FILTER (
@@ -22,7 +25,10 @@ SELECT
         2
     ) AS pct_with_full_details
 FROM public.videos AS v
-CROSS JOIN params AS p
-WHERE v.code = ANY(p.codes)
-GROUP BY v.code, p.codes
-ORDER BY ARRAY_POSITION(p.codes, v.code);
+WHERE v.code = ANY(p_codes)
+GROUP BY v.code
+ORDER BY ARRAY_POSITION(p_codes, v.code);
+$$ LANGUAGE sql;
+
+-- Usage - codes as the last "line" in the call
+SELECT * FROM get_video_stats(ARRAY['sprd', 'juq']);
