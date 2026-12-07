@@ -1,6 +1,6 @@
 ================================================================================
 POSTGRESQL DATABASE SCHEMA & METADATA CONTEXT
-Generated: 2026-12-02T13:31:57.163859
+Generated: 2026-12-03T05:57:37.003192
 ================================================================================
 
 ## DATABASE OVERVIEW
@@ -161,7 +161,7 @@ CREATE TABLE "public"."topics" (
 - `topics_pkey` [UNIQUE] [PRIMARY]: CREATE UNIQUE INDEX topics_pkey ON public.topics USING btree (id)
 - `topics_run_id_topic_id_key` [UNIQUE]: CREATE UNIQUE INDEX topics_run_id_topic_id_key ON public.topics USING btree (run_id, topic_id)
 
-### Table: public.videos (149254 rows)
+### Table: public.videos (199881 rows)
 ```sql
 CREATE TABLE "public"."videos" (
     "id" text NOT NULL,
@@ -318,7 +318,7 @@ CREATE TABLE "public"."videos" (
 ### Table: videos (first 3 rows)
 | id | embedding | url | code | episode | video_id | title | thumbnail | preview | details | release_date | created_at | updated_at | genres |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| jav-17bau1n | [0.0128762815,0.019934531,-0.019246321,0.038380355… | https://missav.ws/en/ksbj-397-uncensored-leak | ksbj | 397 | ksbj-397-uncensored-leak | Garbage room x delinquent woman. Body payment at t… | https://fourhoi.com/ksbj-397-uncensored-leak/cover… | https://fourhoi.com/ksbj-397-uncensored-leak/previ… | Rio, a part-time worker, has had her shifts cut, h… | 2025-09-13 00:00:00+08 | 2026-11-21 19:16:45.715176+08 | 2026-11-21 19:21:01.589979+08 | {"Uncensored leak","Naked Apron","Pretty Girl","Bi… |
-| jav-5g2ng9 | [0.051795557,0.0032475956,-0.025151504,0.04636372,… | https://missav.ws/en/ksbj-396 | ksbj | 396 | ksbj-396 | 25 Best POV Videos of Unfaithful Wives Getting Fuc… | https://fourhoi.com/ksbj-396/cover-n.jpg | https://fourhoi.com/ksbj-396/preview.mp4 | This is a record of the rendezvous of 25 beautiful… | 2025-09-13 00:00:00+08 | 2026-11-21 19:16:45.715176+08 | 2026-11-21 19:21:01.589979+08 | {"Mature Woman",Wife,Selfie,Collection,"4 Hours Or… |
-| jav-5631ra | [0.0109503595,0.018833654,-0.018839246,0.041665193… | https://missav.ws/en/ksbj-397 | ksbj | 397 | ksbj-397 | Garbage room x delinquent woman. Body payment at t… | https://fourhoi.com/ksbj-397/cover-n.jpg | https://fourhoi.com/ksbj-397/preview.mp4 | Rio, a part-time worker, has had her shifts cut, h… | 2025-09-13 00:00:00+08 | 2026-11-21 19:16:45.715176+08 | 2026-11-21 19:21:01.589979+08 | {"Naked Apron","Pretty Girl","Big Breasts",Shaving… |
+| jav-18nij50 | [0.025033785,0.04675198,-0.01440356,-0.0038651123,… | https://missav.ws/dm28/en/meyd-350-uncensored-leak | meyd | 350 | meyd-350-uncensored-leak | Midnight work of H cup married woman who was adopt… | https://fourhoi.com/meyd-350-uncensored-leak/cover… | https://fourhoi.com/meyd-350-uncensored-leak/previ… | H-Cup busty married woman, Mio Kimijima, was hired… | 2018-02-24 11:00:39+08 | 2026-11-12 13:20:59.286868+08 | 2026-11-16 21:12:37.409468+08 | {"Uncensored leak",Wife,"Big Breasts",Individual,N… |
+| jav-18nnkg0 | [-0.0069355364,0.055212922,-0.021604283,0.02323073… | https://missav.ws/dm66/en/juc-054 | juc | 054 | juc-054 | Deceived Chubby Housewife Mari Miyata | https://fourhoi.com/juc-054/cover-n.jpg | https://fourhoi.com/juc-054/preview.mp4 | Mari, a full-time housewife who has dreamed of bec… | 2009-03-25 11:00:00+08 | 2026-11-12 13:12:46.70739+08 | 2026-11-16 21:12:37.409468+08 | {"Mature Woman",Wife,"Fat Girl",Individual,Orgy,"S… |
+| jav-1npi1mo | [0.020012345,0.007333548,-0.040688127,0.045083463,… | https://missav.ws/en/pppe-030-uncensored-leak | pppe | 030 | pppe-030-uncensored-leak | Unlimited launches! No matter how many times you f… | https://d.surrit.com/pppe-030-uncensored-leak/cove… | https://d.surrit.com/pppe-030-uncensored-leak/prev… | ～ SYSTEM ～ Our shop is a luxury soapland where onl… | 2022-04-15 12:00:19+08 | 2026-11-12 13:19:18.237504+08 | 2026-12-03 04:44:04.819267+08 | {"Uncensored leak",Prostitute,"Big Breasts",Indivi… |
 ================================================================================

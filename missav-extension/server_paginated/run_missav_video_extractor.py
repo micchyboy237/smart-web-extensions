@@ -22,7 +22,12 @@ logger = logging.getLogger("missav_extractor")
 
 SERVER_URL = "http://127.0.0.1:9001"
 INGEST_ENDPOINT = f"{SERVER_URL}/ingest"
-MAX_CONCURRENT_TABS = 15
+
+# OPTIMIZATION 1: Reduced from 15 to 5.
+# 15 tabs causes thermal throttling on M1. 5 tabs allows the GPU/CPU to run at
+# peak efficiency without hitting thermal limits, resulting in faster overall completion.
+MAX_CONCURRENT_TABS = 5
+
 INGEST_CHUNK_SIZE = 100
 BASE_SEARCH_URL = "https://missav.ws/en/search/{}-"
 MAX_SEARCH_PAGES = 500
@@ -423,7 +428,7 @@ class MissAVExtractor:
     def __init__(
         self,
         codes: List[str],
-        headless: bool = False,
+        headless: bool = True,  # OPTIMIZATION 2: Default to True for speed/heat reduction
         use_incomplete_only: bool = False,
     ):
         self.codes = codes
@@ -654,6 +659,7 @@ class MissAVExtractor:
 
         logger.info("🚀 Starting Playwright session...")
         playwright = await async_playwright().start()
+        # OPTIMIZATION 3: Ensure headless is passed correctly to the session setup
         context: BrowserContext = await setup_async_browser_session(
             headless=self.headless
         )
@@ -690,6 +696,9 @@ class MissAVExtractor:
                     f"🚀 Starting fast-mode scrape for {len(all_video_urls)} videos..."
                 )
                 start_time = time.time()
+
+                # OPTIMIZATION 4: Using the optimized ascrape_urls with GPU flags
+                # num_parallel is now 5 (cooler/faster) instead of 15
                 async for result in ascrape_urls(
                     urls=all_video_urls,
                     num_parallel=MAX_CONCURRENT_TABS,
@@ -749,7 +758,7 @@ class MissAVExtractor:
 
 async def run_missav_video_extractor(
     codes: List[str],
-    headless: bool = False,
+    headless: bool = True,  # OPTIMIZATION 5: Default to True in runner as well
     use_incomplete_only: bool = False,
 ):
     extractor = MissAVExtractor(
@@ -773,7 +782,7 @@ if __name__ == "__main__":
         "-H",
         "--headless",
         action=argparse.BooleanOptionalAction,
-        default=False,
+        default=True,  # OPTIMIZATION 6: CLI default to True
         help="Run browser in headless mode",
     )
     parser.add_argument(
