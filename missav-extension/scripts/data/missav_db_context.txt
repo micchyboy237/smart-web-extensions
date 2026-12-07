@@ -1,6 +1,6 @@
 ================================================================================
 POSTGRESQL DATABASE SCHEMA & METADATA CONTEXT
-Generated: 2026-12-03T05:57:37.003192
+Generated: 2026-12-07T18:12:12.629923
 ================================================================================
 
 ## DATABASE OVERVIEW
@@ -161,7 +161,7 @@ CREATE TABLE "public"."topics" (
 - `topics_pkey` [UNIQUE] [PRIMARY]: CREATE UNIQUE INDEX topics_pkey ON public.topics USING btree (id)
 - `topics_run_id_topic_id_key` [UNIQUE]: CREATE UNIQUE INDEX topics_run_id_topic_id_key ON public.topics USING btree (run_id, topic_id)
 
-### Table: public.videos (199881 rows)
+### Table: public.videos (230027 rows)
 ```sql
 CREATE TABLE "public"."videos" (
     "id" text NOT NULL,
@@ -318,7 +318,7 @@ CREATE TABLE "public"."videos" (
 ### Table: videos (first 3 rows)
 | id | embedding | url | code | episode | video_id | title | thumbnail | preview | details | release_date | created_at | updated_at | genres |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| jav-18nij50 | [0.025033785,0.04675198,-0.01440356,-0.0038651123,… | https://missav.ws/dm28/en/meyd-350-uncensored-leak | meyd | 350 | meyd-350-uncensored-leak | Midnight work of H cup married woman who was adopt… | https://fourhoi.com/meyd-350-uncensored-leak/cover… | https://fourhoi.com/meyd-350-uncensored-leak/previ… | H-Cup busty married woman, Mio Kimijima, was hired… | 2018-02-24 11:00:39+08 | 2026-11-12 13:20:59.286868+08 | 2026-11-16 21:12:37.409468+08 | {"Uncensored leak",Wife,"Big Breasts",Individual,N… |
-| jav-18nnkg0 | [-0.0069355364,0.055212922,-0.021604283,0.02323073… | https://missav.ws/dm66/en/juc-054 | juc | 054 | juc-054 | Deceived Chubby Housewife Mari Miyata | https://fourhoi.com/juc-054/cover-n.jpg | https://fourhoi.com/juc-054/preview.mp4 | Mari, a full-time housewife who has dreamed of bec… | 2009-03-25 11:00:00+08 | 2026-11-12 13:12:46.70739+08 | 2026-11-16 21:12:37.409468+08 | {"Mature Woman",Wife,"Fat Girl",Individual,Orgy,"S… |
-| jav-1npi1mo | [0.020012345,0.007333548,-0.040688127,0.045083463,… | https://missav.ws/en/pppe-030-uncensored-leak | pppe | 030 | pppe-030-uncensored-leak | Unlimited launches! No matter how many times you f… | https://d.surrit.com/pppe-030-uncensored-leak/cove… | https://d.surrit.com/pppe-030-uncensored-leak/prev… | ～ SYSTEM ～ Our shop is a luxury soapland where onl… | 2022-04-15 12:00:19+08 | 2026-11-12 13:19:18.237504+08 | 2026-12-03 04:44:04.819267+08 | {"Uncensored leak",Prostitute,"Big Breasts",Indivi… |
+| jav-1pyuikb | [0.055867743,0.0048967274,-0.04319789,0.008530619,… | https://missav.ws/dm3/en/dvaj-689-uncensored-leak | dvaj | 689 | dvaj-689-uncensored-leak | [Ahe face on top, squirting on the bottom] A wife… | https://d.surrit.com/dvaj-689-uncensored-leak/cove… | https://d.surrit.com/dvaj-689-uncensored-leak/prev… | Jun, a full-time housewife, visits a beauty salon… | 2025-04-05 00:00:00+08 | 2026-11-12 13:14:36.195899+08 | 2026-11-28 01:13:03.250755+08 | {"Uncensored leak",Wife,Individual,"Rejuvenation M… |
+| jav-5ewecy | [-0.025351925,-0.0033241268,-0.018291159,0.0332307… | https://missav.ws/dm3/en/dvaj-691-uncensored-leak | dvaj | 691 | dvaj-691-uncensored-leak | I was locked in a garage in the middle of summer w… | https://d.surrit.com/dvaj-691-uncensored-leak/cove… | https://d.surrit.com/dvaj-691-uncensored-leak/prev… | I work as an apprentice mechanic for Nozomi, who w… | 2025-04-05 00:00:00+08 | 2026-11-12 13:11:55.702923+08 | 2026-11-28 01:13:03.250755+08 | {"Uncensored leak","Big Breasts",Individual,"Car S… |
+| jav-m2osty | [-0.047163136,0.029783588,-0.0040101395,0.01815143… | https://missav.ws/dm1/en/dvaj-690 | dvaj | 690 | dvaj-690 | "Hurry up and suck it!" I've been abstaining from… | https://d.surrit.com/dvaj-690/cover-n.jpg | https://d.surrit.com/dvaj-690/preview.mp4 | I'm on a masturbation abstinence in order to try t… | 2025-04-05 00:00:00+08 | 2026-11-28 01:09:41.145922+08 | 2026-11-28 01:13:03.250755+08 | {Slut,"Big Breasts",Individual,Ntr,"Oral Sex",Excl… |
 ================================================================================
