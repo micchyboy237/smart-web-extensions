@@ -1,6 +1,16 @@
+import json
+import shutil
+from pathlib import Path
+
 import psycopg
-from jet.logger import logger
 from psycopg.rows import dict_row
+from rich.console import Console
+
+console = Console()
+
+OUTPUT_DIR = Path(__file__).parent / "generated" / Path(__file__).stem
+shutil.rmtree(OUTPUT_DIR, ignore_errors=True)
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 DBNAME = "missav_db1"
 USER = "jethroestrada"
@@ -10,8 +20,8 @@ PORT = 5432
 
 def get_videos_by_code(
     code: str | list[str],
-    limit: int | None,
-    include_embeddings: bool,
+    limit: int | None = None,
+    include_embeddings: bool = False,
 ) -> list[dict]:
     """Run the grouped (code, episode) query and return raw DB rows."""
     if isinstance(code, str):
@@ -109,8 +119,28 @@ def get_videos_by_code(
                 cur.execute(sql, params)
                 rows = cur.fetchall()
     except Exception as e:
-        logger.error("Failed to load missav videos: %s", e)
+        console.print("[bold red]Failed to load missav videos[/bold red]\nError: %s", e)
         raise
 
-    logger.info("Loaded %d grouped rows for codes=%s", len(rows), codes)
+    console.print(
+        "Loaded [bold green]%d[/bold green] grouped rows for codes=[bold cyan]%s[/bold cyan]",
+        len(rows),
+        codes,
+    )
     return rows
+
+
+if __name__ == "__main__":
+    from jet.transformers.object import make_serializable
+
+    code = "toen"
+    videos = get_videos_by_code(code)
+
+    videos_file = OUTPUT_DIR / "videos.json"
+    videos_file.write_text(
+        json.dumps(make_serializable(videos), indent=2, ensure_ascii=False)
+    )
+
+    console.print(f"\n[bold]Saved files:[/]")
+    for f in sorted(OUTPUT_DIR.iterdir()):
+        console.print(f"  📄 [link=file://{f}]{f.name}[/link]")
