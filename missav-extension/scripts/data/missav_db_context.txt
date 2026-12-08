@@ -1,6 +1,6 @@
 ================================================================================
 POSTGRESQL DATABASE SCHEMA & METADATA CONTEXT
-Generated: 2026-12-08T16:34:06.147251
+Generated: 2026-12-08T17:19:22.167218
 ================================================================================
 
 ## DATABASE OVERVIEW
@@ -239,7 +239,6 @@ CREATE TABLE "public"."videos" (
 | `top_k` | integer | 1 | 0.0% |
 | `no_llm` | boolean | 1 | 0.0% |
 | `created_at` | timestamp with time zone | 129 | 0.0% |
-| `model_params` | jsonb | 1 | 0.0% |
 
 ### Table: topic_words
 | Column | Type | Distinct Values | Null % |
@@ -258,7 +257,6 @@ CREATE TABLE "public"."videos" (
 | `topic_id` | integer | 5 | 0.0% |
 | `name` | text | 562 | 0.0% |
 | `representative_doc_count` | integer | 81 | 0.0% |
-| `embedding` | vector(768) | 611 | 0.0% |
 | `search_vector` | tsvector | 0 | 100.0% |
 
 ## JSONB COLUMN METADATA
