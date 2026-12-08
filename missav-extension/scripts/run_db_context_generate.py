@@ -1,10 +1,10 @@
 import argparse
-import shutil
 from pathlib import Path
 
 from jet.db.metadata.postgres_context_generator import generate_rag_context
 
 OUTPUT_DIR = Path(__file__).parent / "data"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def parse_args() -> argparse.Namespace:
@@ -24,9 +24,6 @@ def parse_args() -> argparse.Namespace:
 
 if __name__ == "__main__":
     args = parse_args()
-
-    shutil.rmtree(OUTPUT_DIR, ignore_errors=True)
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     CONNECTION_STRING = "postgresql://jethroestrada:@localhost:5432/missav_db1"
 

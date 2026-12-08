@@ -1,6 +1,6 @@
 ================================================================================
 POSTGRESQL DATABASE SCHEMA & METADATA CONTEXT
-Generated: 2026-12-07T18:12:12.629923
+Generated: 2026-12-08T16:34:06.147251
 ================================================================================
 
 ## DATABASE OVERVIEW
@@ -318,7 +318,7 @@ CREATE TABLE "public"."videos" (
 ### Table: videos (first 3 rows)
 | id | embedding | url | code | episode | video_id | title | thumbnail | preview | details | release_date | created_at | updated_at | genres |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| jav-1pyuikb | [0.055867743,0.0048967274,-0.04319789,0.008530619,… | https://missav.ws/dm3/en/dvaj-689-uncensored-leak | dvaj | 689 | dvaj-689-uncensored-leak | [Ahe face on top, squirting on the bottom] A wife… | https://d.surrit.com/dvaj-689-uncensored-leak/cove… | https://d.surrit.com/dvaj-689-uncensored-leak/prev… | Jun, a full-time housewife, visits a beauty salon… | 2025-04-05 00:00:00+08 | 2026-11-12 13:14:36.195899+08 | 2026-11-28 01:13:03.250755+08 | {"Uncensored leak",Wife,Individual,"Rejuvenation M… |
-| jav-5ewecy | [-0.025351925,-0.0033241268,-0.018291159,0.0332307… | https://missav.ws/dm3/en/dvaj-691-uncensored-leak | dvaj | 691 | dvaj-691-uncensored-leak | I was locked in a garage in the middle of summer w… | https://d.surrit.com/dvaj-691-uncensored-leak/cove… | https://d.surrit.com/dvaj-691-uncensored-leak/prev… | I work as an apprentice mechanic for Nozomi, who w… | 2025-04-05 00:00:00+08 | 2026-11-12 13:11:55.702923+08 | 2026-11-28 01:13:03.250755+08 | {"Uncensored leak","Big Breasts",Individual,"Car S… |
-| jav-m2osty | [-0.047163136,0.029783588,-0.0040101395,0.01815143… | https://missav.ws/dm1/en/dvaj-690 | dvaj | 690 | dvaj-690 | "Hurry up and suck it!" I've been abstaining from… | https://d.surrit.com/dvaj-690/cover-n.jpg | https://d.surrit.com/dvaj-690/preview.mp4 | I'm on a masturbation abstinence in order to try t… | 2025-04-05 00:00:00+08 | 2026-11-28 01:09:41.145922+08 | 2026-11-28 01:13:03.250755+08 | {Slut,"Big Breasts",Individual,Ntr,"Oral Sex",Excl… |
+| jav-r3m83o | [0.008877632,0.046329513,-0.040929,0.044076238,0.0… | https://missav.ws/dm1/en/pred-012-english-subtitle | pred | 012 | pred-012-english-subtitle | Rock with beautiful legs at the moment of Iku Fath… | https://d.surrit.com/pred-012-english-subtitle/cov… | https://d.surrit.com/pred-012-english-subtitle/pre… | 10 Life beauty Nao Wakana holds a man's waist and… | 2017-09-02 12:00:39+08 | 2026-11-27 20:17:38.795286+08 | 2026-11-27 20:31:55.750891+08 | {"English subtitle","Big Breasts","Foot Fetish",In… |
+| jav-2ye8mx | [0.029972643,0.0280749,-0.06538507,0.0048881606,0.… | https://missav.ws/dm26/en/mgdn-150 | mgdn | 150 | mgdn-150 | Mother's Blowjob 24 People 4 Hours | https://d.surrit.com/mgdn-150/cover-n.jpg | https://d.surrit.com/mgdn-150/preview.mp4 | A son with a dangerous desire to be sucked by his… | 2021-04-20 12:00:20+08 | 2026-11-12 13:08:48.393184+08 | 2026-11-28 10:38:22.717847+08 | {"Mature Woman",Mother,Masturbation,Collection,"4… |
+| jav-1bv8qhx | [0.008440712,0.021216795,-0.028010305,0.0049306876… | https://missav.ws/dm31/en/cvdx-487 | cvdx | 487 | cvdx-487 | A Married Woman's Sober Underwear That Gives Off A… | https://d.surrit.com/cvdx-487/cover-n.jpg | https://d.surrit.com/cvdx-487/preview.mp4 | Beige underwear that attracts the luster and gaps… | 2022-03-17 11:00:25+08 | 2026-11-12 13:08:48.393184+08 | 2026-12-03 03:03:37.602995+08 | {"Mature Woman",Underwear,Creampie,Collection,"4 H… |
 ================================================================================

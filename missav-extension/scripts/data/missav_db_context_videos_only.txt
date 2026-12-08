@@ -1,0 +1,65 @@
+================================================================================
+POSTGRESQL DATABASE SCHEMA & METADATA CONTEXT
+Generated: 2026-12-08T16:33:08.496923
+================================================================================
+
+## DATABASE OVERVIEW
+Available Schemas: public
+Target Schema: public
+Total Tables: 1
+Tables: videos
+Filter Applied: videos
+
+## TABLE SCHEMAS
+--------------------------------------------------------------------------------
+
+### Table: public.videos (230027 rows)
+```sql
+CREATE TABLE "public"."videos" (
+    "id" text NOT NULL,
+    "embedding" vector(768) NULL,
+    "url" text NOT NULL,
+    "code" text NOT NULL,
+    "episode" text NOT NULL,
+    "video_id" text NOT NULL,
+    "title" text NULL,
+    "thumbnail" text NULL,
+    "preview" text NULL,
+    "details" text NULL,
+    "release_date" timestamp with time zone NULL,
+    "created_at" timestamp with time zone NULL DEFAULT now(),
+    "updated_at" timestamp with time zone NULL DEFAULT now(),
+    "genres" text[] NULL,
+    PRIMARY KEY ("id")
+);
+```
+
+**Columns:**
+- `id`: text [PK]
+- `embedding`: vector(768) (nullable)
+- `url`: text
+- `code`: text
+- `episode`: text
+- `video_id`: text
+- `title`: text (nullable)
+- `thumbnail`: text (nullable)
+- `preview`: text (nullable)
+- `details`: text (nullable)
+- `release_date`: timestamp with time zone (nullable)
+- `created_at`: timestamp with time zone (nullable)
+- `updated_at`: timestamp with time zone (nullable)
+- `genres`: text[] (nullable)
+
+**Indexes:**
+- `idx_videos_genres_gin`: CREATE INDEX idx_videos_genres_gin ON public.videos USING gin (genres)
+- `uq_videos_video_id` [UNIQUE]: CREATE UNIQUE INDEX uq_videos_video_id ON public.videos USING btree (video_id)
+- `videos_embedding_cosine_hnsw_idx`: CREATE INDEX videos_embedding_cosine_hnsw_idx ON public.videos USING hnsw (embedding vector_cosine_ops)
+- `videos_pkey` [UNIQUE] [PRIMARY]: CREATE UNIQUE INDEX videos_pkey ON public.videos USING btree (id)
+- `videos_title_fts_idx`: CREATE INDEX videos_title_fts_idx ON public.videos USING gin (to_tsvector('english'::regconfig, title))
+
+## COLUMN STATISTICS SUMMARY
+--------------------------------------------------------------------------------
+
+## SAMPLE DATA
+--------------------------------------------------------------------------------
+================================================================================
