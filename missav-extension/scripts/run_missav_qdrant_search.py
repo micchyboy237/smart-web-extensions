@@ -18,7 +18,8 @@ except ImportError:
     raise ImportError("Please install required packages: pip install qdrant-client")
 
 # Local imports from jet project
-from jet.adapters.llama_cpp.config import EMBED_DIMS
+from jet.adapters.llama_cpp.chunking_utils import truncate_texts
+from jet.adapters.llama_cpp.config import EMBED_DIMS, EMBED_MODEL
 from jet.adapters.llama_cpp.embed_utils import embed as jet_embed
 from jet.db.qdrant.config import QDRANT_URL
 
@@ -66,11 +67,13 @@ class EmbeddingService:
         if not texts:
             return []
         # jet_embed handles batching, threading, and progress bars internally
-        return jet_embed(text=texts, return_format="list", show_progress=True)
+        return jet_embed(
+            text=texts, model=EMBED_MODEL, return_format="list", show_progress=True
+        )
 
     def embed_dense_single(self, text: str) -> List[float]:
         """Generate a dense vector for a single text."""
-        return jet_embed(text=text, return_format="list")
+        return jet_embed(text=text, model=EMBED_MODEL, return_format="list")
 
     def get_search_text(self, video: JavVideo) -> str:
         """Combine relevant fields for embedding."""
@@ -154,7 +157,7 @@ class JAVVideoStore:
 
         print("Payload indexes configured.")
 
-    def upsert_batch(self, videos: List[JavVideo], batch_size: int = 100):
+    def upsert_batch(self, videos: List[JavVideo], batch_size: int = 20):
         """Insert or update a batch of videos using optimized jet_embed batching."""
         if not videos:
             return
@@ -162,12 +165,23 @@ class JAVVideoStore:
         print(f"Preparing to upsert {len(videos)} videos...")
 
         # 1. Prepare all search texts
-        search_texts = [self.embedding_service.get_search_text(v) for v in videos]
+        raw_search_texts = [self.embedding_service.get_search_text(v) for v in videos]
 
-        # 2. Generate ALL dense embeddings in one go (highly efficient with jet_embed)
+        # 2. Truncate texts to avoid server errors (max_tokens=150)
+        # Using EMBED_MODEL ensures the tokenizer matches the embedding model
+        print("Truncating texts to 150 tokens...")
+        search_texts = truncate_texts(
+            texts=raw_search_texts,
+            model=EMBED_MODEL,
+            max_tokens=150,
+            strict_sentences=True,
+            show_progress=False,
+        )
+
+        # 3. Generate ALL dense embeddings in one go
         dense_vectors = self.embedding_service.embed_dense_batch(search_texts)
 
-        # 3. Construct Points
+        # 4. Construct Points
         points = []
         for i, video in enumerate(videos):
             # FIX: Use a UUID for the Point ID instead of the string video_id
@@ -294,68 +308,47 @@ class JAVVideoStore:
 # ---------------------------------------------------------------------------
 
 
-def main(videos: List[JavVideo]):
+def main(videos: List[JavVideo], recreate: bool = False):
     """Example usage of the JAVVideoStore."""
 
     # Initialize store
     store = JAVVideoStore()
 
     # Create collection and indexes
-    store.create_collection(recreate=False)
+    store.create_collection(recreate=recreate)
 
     # Upsert data
     print("\n--- Upserting Data ---")
     store.upsert_batch(videos)
 
     # Perform searches
-    print("\n--- Hybrid Search: 'action adventure' ---")
-    results = store.search_hybrid("action adventure")
+    print("\n--- Hybrid Search 1: 'wife cuckold' ---")
+    results = store.search_hybrid("wife cuckold")
     for r in results:
         print(f"- {r['video_id']}: {r['title']}")
 
-    print("\n--- Search by Code: 'ssis' ---")
-    results = store.search_by_code("ssis")
+    print("\n--- Hybrid Search 2: 'mother son' ---")
+    results = store.search_hybrid("mother son")
     for r in results:
         print(f"- {r['video_id']}: {r['title']}")
 
-    print("\n--- Search by Genre: ['Drama'] ---")
-    results = store.search_by_genre(["Drama"])
-    for r in results:
-        print(f"- {r['video_id']}: {r['title']}")
+    # print("\n--- Search by Code: 'ssis' ---")
+    # results = store.search_by_code("ssis")
+    # for r in results:
+    #     print(f"- {r['video_id']}: {r['title']}")
+
+    # print("\n--- Search by Genre: ['Drama'] ---")
+    # results = store.search_by_genre(["Drama"])
+    # for r in results:
+    #     print(f"- {r['video_id']}: {r['title']}")
 
 
 if __name__ == "__main__":
-    # Example: Replace with your actual data source
-    # from db_postgres_helpers import get_videos_by_code
-    # code = "ssis"
-    # videos = get_videos_by_code(code)
+    from db_postgres_helpers import get_videos_by_code
 
-    # Dummy data for testing
-    dummy_videos = [
-        JavVideo(
-            code="ssis",
-            episode="999",
-            id="jav-ssis999-cens",
-            video_id="ssis-999",
-            video_count=2,
-            title="SSIS-999: Amazing Storyline Example",
-            details="A compelling narrative about...",
-            release_date="2023-10-15T00:00:00Z",
-            genres=["Drama", "Romance"],
-            url="https://example.com/ssis-999-censored",
-            url_uncnsrd="https://example.com/ssis-999-uncensored",
-        ),
-        JavVideo(
-            code="pred",
-            episode="012",
-            id="jav-pred012-cens",
-            video_id="pred-012",
-            video_count=1,
-            title="PRED-012: Action Packed Adventure",
-            details="High energy action sequence...",
-            release_date="2023-11-01T00:00:00Z",
-            genres=["Action", "Adventure"],
-            url="https://example.com/pred-012",
-        ),
-    ]
-    main(dummy_videos)
+    code = "scpx"
+    recreate = False
+
+    videos = [JavVideo(**v) for v in get_videos_by_code(code)]
+
+    main(videos, recreate=recreate)
