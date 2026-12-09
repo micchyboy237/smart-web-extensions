@@ -19,68 +19,71 @@ HOST = "localhost"
 PORT = 5432
 
 
-class GroupedVideoTD(TypedDict):
-    """A row from the grouped (code, episode) query on public.videos.
+class VideoTD(TypedDict):
+    """A grouped JAV (Japanese Adult Video) entry from public.videos.
 
-    Each row aggregates all video variants sharing the same (code, episode)
-    pair, picking a "primary" variant and collecting alternate URLs.
+    Each JAV release is identified by a (code, episode) pair — where `code`
+    is the studio/series identifier (e.g. "pred", "mgdn") and `episode` is
+    the episode number within that series (e.g. "012", "150"). A single
+    (code, episode) can have multiple video variants in the DB (e.g. a
+    censored release plus an "-uncensored-leak" and/or "-english-subtitle"
+    version), so this row aggregates them into one logical JAV video entry,
+    picking a "primary" variant and collecting the alternate URLs.
     """
 
-    # Series code (e.g. "pred", "mgdn"). Groups episodes together.
+    # JAV series/studio code (e.g. "pred", "mgdn", "toen"). Groups episodes
+    # that belong to the same release series.
     code: str
 
-    # Episode identifier within the series (e.g. "012", "150").
+    # Episode number within the JAV series (e.g. "012", "150").
     episode: str
 
-    # Primary video row id. Prefers non-uncensored, non-english-subtitle
-    # variants first, then uncensored-leak, then english-subtitle, tie-broken
-    # by id.
+    # Primary video row id (e.g. "jav-r3m83o"). Prefers the censored default
+    # variant first, then "-uncensored-leak", then "-english-subtitle",
+    # tie-broken by id.
     id: str
 
-    # Primary video_id (slug used for URL/filename, e.g. "pred-012").
+    # Primary video_id — the slug used in URLs/filenames (e.g. "pred-012").
     # Chosen with the same preference ordering as `id`.
     video_id: str
 
-    # Number of distinct video variants (rows) that share this (code, episode).
+    # Number of distinct video variants (rows) sharing this (code, episode)
+    # — e.g. 3 if a censored, uncensored-leak, and english-subtitle release
+    # all exist.
     video_count: int
 
-    # Title of the variant with the shortest non-null title. Always present
-    # because title is a required column for inclusion.
+    # JAV title of the variant with the shortest non-null title. Always
+    # present because title is a required column for inclusion.
     title: str
 
-    # Thumbnail URL from the variant with the smallest id. NULL if none.
+    # Cover/thumbnail image URL from the variant with the smallest id.
+    # NULL if none.
     thumbnail: Optional[str]
 
-    # Preview URL from the variant with the smallest id. NULL if none.
+    # Preview video URL from the variant with the smallest id. NULL if none.
     preview: Optional[str]
 
-    # Details text from the variant with the shortest (non-null) details.
-    # NULL if no variant has details.
+    # Description/synopsis text from the variant with the shortest non-null
+    # details. NULL if no variant has details.
     details: Optional[str]
 
-    # Release date (timestamptz) from the primary variant (same preference
-    # ordering as `id`), or NULL if missing.
+    # JAV release date (timestamptz) from the primary variant (same
+    # preference ordering as `id`), or NULL if missing.
     release_date: Optional[str]  # serialized ISO string in practice
 
-    # Deduplicated list of genres across all variants, excluding the
-    # noise genres "uncensored leak" and "english subtitle". NULL when no
-    # qualifying genres remain.
+    # Deduplicated JAV genre tags (e.g. "Big Breasts", "Mature Woman")
+    # across all variants, excluding the noise tags "uncensored leak" and
+    # "english subtitle". NULL when no qualifying genres remain.
     genres: Optional[List[str]]
 
-    # Earliest created_at across all variants of this (code, episode).
-    created_at: Optional[str]
-
-    # Latest updated_at across all variants of this (code, episode).
-    updated_at: Optional[str]
-
-    # Primary URL (non-uncensored, non-english-subtitle variant), smallest id.
+    # Primary watch URL (censored/default variant), smallest id.
     # NULL if none available.
     url: Optional[str]
 
-    # URL of the uncensored-leak variant if one exists, else NULL.
+    # URL of the "-uncensored-leak" variant if one exists, else NULL.
     url_uncnsrd: Optional[str]
 
-    # URL of the english-subtitle variant if one exists, else NULL.
+    # URL of the "-english-subtitle" variant if one exists, else NULL.
     url_engsub: Optional[str]
 
 
@@ -88,11 +91,11 @@ def get_videos_by_code(
     code: Union[str, List[str]],
     limit: Optional[int] = None,
     complete_only: bool = False,
-) -> List[GroupedVideoTD]:
+) -> List[VideoTD]:
     """Run the grouped (code, episode) query and return raw DB rows.
 
     Args:
-        code: A single series code or list of codes to fetch.
+        code: A single JAV series code or list of codes to fetch.
         limit: Optional cap on the number of grouped rows returned.
         complete_only: When True, additionally require non-empty details,
             a release_date, and at least one genre per variant. When False
@@ -156,8 +159,6 @@ def get_videos_by_code(
                 FILTER (WHERE g.genre IS NOT NULL
                           AND g.genre <> ''
                           AND lower(btrim(g.genre)) NOT IN ('uncensored leak', 'english subtitle')) AS genres,
-            min(v.created_at)                                                 AS created_at,
-            max(v.updated_at)                                                 AS updated_at,
             (array_agg(v.url ORDER BY v.id)
                 FILTER (WHERE v.url NOT LIKE '%%-uncensored-leak'
                            AND v.url NOT LIKE '%%-english-subtitle'))[1]       AS url,
