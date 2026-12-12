@@ -540,8 +540,6 @@ function app() {
         mode: "hybrid", // Default to hybrid
         include_codes:
           this._codeList().length > 0 ? this._codeList() : undefined,
-        // Note: Server currently only supports code filtering in search.
-        // Genres would require server-side update to support generic payload filtering.
         payload_fields: [
           "code",
           "episode",
@@ -551,6 +549,7 @@ function app() {
           "thumbnail",
           "url",
           "video_id",
+          "preview",
         ],
       };
 
