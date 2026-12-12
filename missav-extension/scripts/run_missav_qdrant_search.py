@@ -1,6 +1,42 @@
 """
 Qdrant Search Engine for JAV Video Metadata.
-Performs hybrid searches and saves results/charts to OUTPUT_DIR.
+=============================================
+
+Performs hybrid, dense, or sparse searches, facet analysis, and saves results/charts to OUTPUT_DIR.
+Supports advanced filtering by including/excluding specific studio codes and retrieving specific payload fields.
+
+Usage Examples:
+---------------
+
+1. Basic Hybrid Search (Default):
+   python run_missav_qdrant_search.py -q "wife cuckold" "mother son" -l 5
+
+2. Dense Vector Search Only:
+   python run_missav_qdrant_search.py -q "amateur" --mode dense
+
+3. Sparse Keyword Search Only:
+   python run_missav_qdrant_search.py -q "slim" --mode sparse
+
+4. Filter by Specific Studios (Include):
+   python run_missav_qdrant_search.py -q "amateur" -c siro heyzo
+
+5. Facet Analysis:
+   python run_missav_qdrant_search.py --facet-keys genres code --facet-limit 10
+
+6. Facet Analysis with Context:
+   python run_missav_qdrant_search.py --facet-keys genres -c siro
+
+Arguments:
+----------
+-q, --queries         List of text search queries.
+-l, --limit           Number of results per query (default: 10).
+-m, --mode            Search mode: 'hybrid' (default), 'dense', or 'sparse'.
+-c, --include-codes   Only search/facet within these studio codes.
+--exclude-codes       Exclude these studio codes from search/facets.
+--payload-fields      Specific payload fields to retrieve (e.g., code title genres).
+--facet-keys          Payload keys to analyze facets for (e.g., code genres).
+--facet-limit         Max number of facet values to return (default: 10).
+--facet-exact         Use exact counting for facets (slower but precise).
 """
 
 import argparse
@@ -46,7 +82,6 @@ class JAVSearchEngine:
         if EMBED_QUERY_PREFIX:
             query = f"{EMBED_QUERY_PREFIX}{query}"
 
-        # Call jet_embed with a list containing the single query to ensure batch format
         result_batch = jet_embed(text=[query], model=EMBED_MODEL, return_format="list")
 
         if not result_batch:
@@ -54,15 +89,11 @@ class JAVSearchEngine:
 
         result = result_batch[0]
 
-        # Ensure it is a standard Python list of floats
         if hasattr(result, "tolist"):
             result = result.tolist()
         elif isinstance(result, list):
             result = [float(x) for x in result]
         else:
-            console.print(
-                f"[red]Unexpected embedding result type: {type(result)}. Value: {result}[/red]"
-            )
             raise TypeError(f"Expected list or array, got {type(result)}")
 
         if not result:
@@ -70,53 +101,109 @@ class JAVSearchEngine:
 
         return result
 
-    def search_hybrid(
-        self, query: str, limit: int = 10, codes: Optional[List[str]] = None
+    def search(
+        self,
+        query: str,
+        limit: int = 10,
+        mode: str = "hybrid",
+        include_codes: Optional[List[str]] = None,
+        exclude_codes: Optional[List[str]] = None,
+        payload_fields: Optional[List[str]] = None,
     ) -> List[Dict]:
         """
-        Perform hybrid search combining semantic (dense) and keyword (sparse) results.
-        If codes are provided, they are used as a filter.
+        Perform search based on the specified mode: 'dense', 'sparse', or 'hybrid'.
         """
-        dense_vector = self._embed_query(query)
+        # Build filter conditions
+        must_conditions = []
+        must_not_conditions = []
 
-        # Build filter if codes are provided
-        search_filter = None
-        if codes:
-            # Normalize codes to lowercase for matching payload
-            normalized_codes = [c.lower() for c in codes]
-            console.print(f"[dim]Filtering by codes: {normalized_codes}[/dim]")
-            search_filter = models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="code", match=models.MatchAny(any=normalized_codes)
-                    )
-                ]
+        if include_codes:
+            normalized_include = [c.lower() for c in include_codes]
+            console.print(f"[dim]Filtering INCLUDE codes: {normalized_include}[/dim]")
+            must_conditions.append(
+                models.FieldCondition(
+                    key="code", match=models.MatchAny(any=normalized_include)
+                )
             )
 
-        dense_prefetch = models.Prefetch(
-            query=dense_vector,
-            using=DENSE_VECTOR_NAME,
-            limit=limit * 2,
-            filter=search_filter,  # Apply filter to dense prefetch
-        )
+        if exclude_codes:
+            normalized_exclude = [c.lower() for c in exclude_codes]
+            console.print(f"[dim]Filtering EXCLUDE codes: {normalized_exclude}[/dim]")
+            must_not_conditions.append(
+                models.FieldCondition(
+                    key="code", match=models.MatchAny(any=normalized_exclude)
+                )
+            )
 
-        sparse_prefetch = models.Prefetch(
-            query=models.Document(text=query, model="Qdrant/bm25"),
-            using=SPARSE_VECTOR_NAME,
-            limit=limit * 2,
-            filter=search_filter,  # Apply filter to sparse prefetch
-        )
+        search_filter = None
+        if must_conditions or must_not_conditions:
+            search_filter = models.Filter(
+                must=must_conditions if must_conditions else None,
+                must_not=must_not_conditions if must_not_conditions else None,
+            )
+
+        # Configure payload retrieval
+        with_payload = True
+        if payload_fields:
+            with_payload = models.PayloadSelectorInclude(include=payload_fields)
+
+        prefetches = []
+        final_query = None
+
+        if mode == "dense":
+            dense_vector = self._embed_query(query)
+            final_query = dense_vector
+
+        elif mode == "sparse":
+            final_query = models.Document(text=query, model="Qdrant/bm25")
+
+        elif mode == "hybrid":
+            dense_vector = self._embed_query(query)
+
+            # Prefetch 1: Dense Semantic Search
+            prefetches.append(
+                models.Prefetch(
+                    query=dense_vector,
+                    using=DENSE_VECTOR_NAME,
+                    limit=limit * 2,
+                    filter=search_filter,
+                )
+            )
+
+            # Prefetch 2: Sparse Keyword Search
+            prefetches.append(
+                models.Prefetch(
+                    query=models.Document(text=query, model="Qdrant/bm25"),
+                    using=SPARSE_VECTOR_NAME,
+                    limit=limit * 2,
+                    filter=search_filter,
+                )
+            )
+
+            # Fusion Query to combine results
+            final_query = models.FusionQuery(fusion=models.Fusion.RRF)
+
+        else:
+            raise ValueError(
+                f"Unknown search mode: {mode}. Use 'dense', 'sparse', or 'hybrid'."
+            )
 
         console.print(
-            f"[dim]Executing hybrid search on collection: {COLLECTION_NAME}[/dim]"
+            f"[dim]Executing {mode.upper()} search on collection: {COLLECTION_NAME}[/dim]"
         )
 
         results = self.client.query_points(
             collection_name=COLLECTION_NAME,
-            prefetch=[dense_prefetch, sparse_prefetch],
-            query=models.FusionQuery(fusion=models.Fusion.RRF),
+            prefetch=prefetches if prefetches else None,
+            query=final_query,
+            using=DENSE_VECTOR_NAME
+            if mode == "dense"
+            else (SPARSE_VECTOR_NAME if mode == "sparse" else None),
+            query_filter=search_filter
+            if mode != "hybrid"
+            else None,  # Filter applied in prefetch for hybrid
             limit=limit,
-            with_payload=True,
+            with_payload=with_payload,
             with_vectors=False,
         )
 
@@ -128,6 +215,53 @@ class JAVSearchEngine:
             processed_results.append(payload)
 
         return processed_results
+
+    def get_facets(
+        self,
+        key: str,
+        limit: int = 10,
+        include_codes: Optional[List[str]] = None,
+        exclude_codes: Optional[List[str]] = None,
+        exact: bool = False,
+    ) -> List[Dict]:
+        """
+        Retrieve facets for a specific payload key, optionally filtered by codes.
+        """
+        must_conditions = []
+        must_not_conditions = []
+
+        if include_codes:
+            normalized_include = [c.lower() for c in include_codes]
+            must_conditions.append(
+                models.FieldCondition(
+                    key="code", match=models.MatchAny(any=normalized_include)
+                )
+            )
+
+        if exclude_codes:
+            normalized_exclude = [c.lower() for c in exclude_codes]
+            must_not_conditions.append(
+                models.FieldCondition(
+                    key="code", match=models.MatchAny(any=normalized_exclude)
+                )
+            )
+
+        facet_filter = None
+        if must_conditions or must_not_conditions:
+            facet_filter = models.Filter(
+                must=must_conditions if must_conditions else None,
+                must_not=must_not_conditions if must_not_conditions else None,
+            )
+
+        response = self.client.facet(
+            collection_name=COLLECTION_NAME,
+            key=key,
+            limit=limit,
+            facet_filter=facet_filter,
+            exact=exact,
+        )
+
+        return [{"value": hit.value, "count": hit.count} for hit in response.hits]
 
 
 def save_results_to_json(filename: str, data: Any):
@@ -204,92 +338,184 @@ def display_results_table(query: str, results: List[Dict]):
     console.print(table)
 
 
+def display_facets_table(key: str, facets: List[Dict]):
+    """Display facet results in a Rich table."""
+    table = Table(title=f"Top Facets for '{key}'")
+    table.add_column("Value", style="cyan")
+    table.add_column("Count", justify="right", style="green")
+
+    for item in facets:
+        table.add_row(str(item["value"]), str(item["count"]))
+
+    console.print(table)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Search JAV videos in Qdrant")
+
+    # Search Arguments
     parser.add_argument(
-        "-q",
-        "--queries",
-        nargs="+",
-        default=[],
-        help="List of text search queries",
+        "-q", "--queries", nargs="+", default=[], help="List of text search queries"
     )
     parser.add_argument(
-        "-c",
-        "--codes",
-        nargs="+",
-        default=[],
-        help="List of codes to filter the search results",
+        "-l", "--limit", type=int, default=10, help="Number of results per query"
     )
     parser.add_argument(
-        "-l",
-        "--limit",
+        "-m",
+        "--mode",
+        type=str,
+        default="hybrid",
+        choices=["dense", "sparse", "hybrid"],
+        help="Search mode: 'dense' (semantic), 'sparse' (keyword), or 'hybrid' (both)",
+    )
+
+    # Filtering Arguments
+    parser.add_argument(
+        "-ic",
+        "--include-codes",
+        nargs="+",
+        default=[],
+        help="Only search within these codes",
+    )
+    parser.add_argument(
+        "-ec",
+        "--exclude-codes",
+        nargs="+",
+        default=[],
+        help="Exclude these codes from search",
+    )
+
+    # Payload Arguments
+    parser.add_argument(
+        "-pf",
+        "--payload-fields",
+        nargs="+",
+        default=None,
+        help="Specific payload fields to retrieve (e.g., code title genres). If omitted, returns all.",
+    )
+
+    # Facet Analysis Arguments
+    parser.add_argument(
+        "-fk",
+        "--facet-keys",
+        nargs="+",
+        default=[],
+        help="Payload keys to analyze facets for (e.g., code genres release_date)",
+    )
+    parser.add_argument(
+        "-fl",
+        "--facet-limit",
         type=int,
         default=10,
-        help="Number of results per query",
+        help="Max number of facet values to return",
     )
+    parser.add_argument(
+        "-fe",
+        "--facet-exact",
+        action="store_true",
+        help="Use exact counting for facets (slower but precise)",
+    )
+
     args = parser.parse_args()
 
-    # If no queries or codes provided, use defaults for queries
-    if not args.queries and not args.codes:
+    # Default queries if none provided and no facet-only mode
+    if not args.queries and not args.facet_keys:
         args.queries = ["wife cuckold", "mother son"]
 
     engine = JAVSearchEngine()
     all_results = {}
 
-    total_tasks = len(args.queries)
-    console.print(
-        f"[bold blue]Starting search for {total_tasks} queries...[/bold blue]"
-    )
-    if args.codes:
+    # --- Facet Analysis Phase ---
+    if args.facet_keys:
+        console.print("[bold blue]Starting Facet Analysis...[/bold blue]")
+        for key in args.facet_keys:
+            console.print(f"\n[bold]Analyzing facets for key: '{key}'[/bold]")
+            try:
+                facets = engine.get_facets(
+                    key=key,
+                    limit=args.facet_limit,
+                    include_codes=args.include_codes if args.include_codes else None,
+                    exclude_codes=args.exclude_codes if args.exclude_codes else None,
+                    exact=args.facet_exact,
+                )
+
+                if facets:
+                    display_facets_table(key, facets)
+                    save_results_to_json(f"facets_{key}.json", facets)
+                else:
+                    console.print("[yellow]No facets found.[/yellow]")
+
+            except Exception as e:
+                console.print(f"[red]Error analyzing facets for '{key}': {e}[/red]")
+
+    # --- Search Phase ---
+    if args.queries:
+        total_tasks = len(args.queries)
         console.print(
-            f"[bold cyan]Filtering results by codes: {args.codes}[/bold cyan]"
+            f"\n[bold blue]Starting {args.mode.upper()} search for {total_tasks} queries...[/bold blue]"
         )
 
-    # Process Text Queries with optional Code Filter
-    for query in args.queries:
-        task_name = f"query:{query}"
-        if args.codes:
-            task_name += f"_filtered_by_{len(args.codes)}_codes"
+        filter_desc = []
+        if args.include_codes:
+            filter_desc.append(f"Include: {len(args.include_codes)} codes")
+        if args.exclude_codes:
+            filter_desc.append(f"Exclude: {len(args.exclude_codes)} codes")
+        if filter_desc:
+            console.print(f"[dim]Filters: {', '.join(filter_desc)}[/dim]")
 
-        console.print(f"\n[bold]Searching for query: '{query}'[/bold]")
-        try:
-            results = engine.search_hybrid(
-                query, limit=args.limit, codes=args.codes if args.codes else None
-            )
-            all_results[task_name] = results
+        for query in args.queries:
+            task_name = f"query:{query}"
 
-            if results:
-                display_results_table(query, results)
-            else:
-                console.print("[yellow]No results found.[/yellow]")
+            console.print(f"\n[bold]Searching for query: '{query}'[/bold]")
+            try:
+                results = engine.search(
+                    query,
+                    limit=args.limit,
+                    mode=args.mode,
+                    include_codes=args.include_codes if args.include_codes else None,
+                    exclude_codes=args.exclude_codes if args.exclude_codes else None,
+                    payload_fields=args.payload_fields,
+                )
+                all_results[task_name] = results
 
-            save_results_to_json(
-                f"results_{task_name.replace(':', '_').replace(' ', '_')}.json", results
-            )
+                if results:
+                    display_results_table(query, results)
+                else:
+                    console.print("[yellow]No results found.[/yellow]")
 
-        except Exception as e:
-            console.print(f"[red]Error searching for query '{query}': {e}[/red]")
-            import traceback
+                save_results_to_json(
+                    f"results_{task_name.replace(':', '_').replace(' ', '_')}.json",
+                    results,
+                )
 
-            traceback.print_exc()
-            all_results[task_name] = []
+            except Exception as e:
+                console.print(f"[red]Error searching for query '{query}': {e}[/red]")
+                import traceback
 
+                traceback.print_exc()
+                all_results[task_name] = []
+
+    # --- Summary & Charts ---
     input_config = {
         "queries": args.queries,
-        "filter_codes": args.codes,
+        "facet_keys": args.facet_keys,
+        "include_codes": args.include_codes,
+        "exclude_codes": args.exclude_codes,
         "limit": args.limit,
+        "mode": args.mode,
         "collection": COLLECTION_NAME,
     }
     save_results_to_json("input_config.json", input_config)
 
-    # Summary counts
-    summary = {}
-    for k, v in all_results.items():
-        summary[k] = len(v)
-    save_results_to_json("all_results_summary.json", summary)
+    if all_results:
+        # Summary counts
+        summary = {}
+        for k, v in all_results.items():
+            summary[k] = len(v)
+        save_results_to_json("all_results_summary.json", summary)
 
-    console.print("\n[bold]Generating Charts...[/bold]")
-    generate_charts(all_results)
+        console.print("\n[bold]Generating Charts...[/bold]")
+        generate_charts(all_results)
 
     console.print(f"\n[bold green]Saved Files in {OUTPUT_DIR.name}/:[/bold green]")
     for f in sorted(OUTPUT_DIR.iterdir()):
