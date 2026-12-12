@@ -97,7 +97,6 @@
             <i data-lucide="sparkles" class="h-4 w-4"></i> Search
           </button>
         </form>
-
         <div class="hidden items-center gap-2 md:flex">
           <span
             class="flex items-center gap-1.5 rounded-full border border-white/10 bg-ink-800/60 px-2.5 py-1 text-[11px] font-medium text-slate-400"
@@ -566,6 +565,13 @@
                           class="flex items-center gap-1 rounded-full bg-accent-500/90 px-2.5 py-1 text-[11px] font-bold text-ink-950 shadow transition hover:bg-accent-400"
                         >
                           <i data-lucide="play" class="h-3 w-3"></i> Preview
+                        </button>
+                        <button
+                          @click.stop="searchSimilar(v.id)"
+                          class="grid h-7 w-7 place-items-center rounded-full bg-violet-500/80 text-white ring-1 ring-violet-400/50 transition hover:bg-violet-500 hover:ring-violet-400"
+                          title="Find similar videos"
+                        >
+                          <i data-lucide="sparkles" class="h-3.5 w-3.5"></i>
                         </button>
                         <a
                           :href="v.url"

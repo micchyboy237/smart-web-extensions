@@ -2,14 +2,12 @@ function app() {
   const API = "http://localhost:8000"; // Updated to match new server port/default
   const PAGE_SIZE = 20;
   const DIVERSITY_LEVELS = { off: 0, low: 0.25, medium: 0.5, high: 0.8 };
-
   function formatCount(num) {
     if (num == null) return "0";
     if (num < 1000) return num.toString();
     if (num < 10000) return (num / 1000).toFixed(1) + "k";
     return Math.floor(num / 1000) + "k";
   }
-
   function normalizeGrouped(g) {
     return {
       ...g,
@@ -17,7 +15,6 @@ function app() {
       url: g.url || g.url_uncnsrd || g.url_engsub || null,
     };
   }
-
   return {
     // ── state ──
     mode: "search", // Only search mode remains
@@ -58,27 +55,22 @@ function app() {
     allGenres: [],
     detail: { open: false, loading: false, video: null },
     toasts: [],
-
     // ── preview state ──
     showPreview: null,
     holdPreviews: [],
     _previewPlayer: null,
     _gen: 0,
-
     boot() {
       this.hydrateFromURL();
       this.refreshIcons();
       this.$nextTick(() => this.refreshIcons());
       this.fetchFacets();
-
       window.addEventListener("popstate", () => {
         this.hydrateFromURL();
         this.refetch();
       });
-
       // Initial Load Logic
       this.refetch();
-
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
           if (this.genresModalOpen) this.genresModalOpen = false;
@@ -123,7 +115,6 @@ function app() {
           this.$refs.searchInput?.focus();
         }
       });
-
       // Infinite Scroll Setup
       const io = new IntersectionObserver(
         (entries) => {
@@ -138,34 +129,28 @@ function app() {
         },
         { rootMargin: "400px" },
       );
-
       // Ensure sentinel exists before observing
       this.$nextTick(() => {
         if (this.$refs.sentinel) {
           io.observe(this.$refs.sentinel);
         }
       });
-
       this.$watch("items", () => {
         this.$nextTick(() => {
           this.refreshIcons();
         });
       });
-
       this.$watch("detail.open", () =>
         this.$nextTick(() => this.refreshIcons()),
       );
-
       this.$watch("showPreview", (key) => {
         this._pauseCurrentPreview();
         if (key) this.$nextTick(() => this._playPreview(key));
       });
     },
-
     refreshIcons() {
       if (window.lucide) lucide.createIcons();
     },
-
     // ── Preview Helpers ──
     _previewKeyOf(item) {
       return item?.id ? `home-0-${item.id}` : null;
@@ -240,16 +225,13 @@ function app() {
       this.showPreview = null;
       this.holdPreviews = [];
     },
-
     // ── URL Sync ──
     hydrateFromURL() {
       const p = new URLSearchParams(location.search);
-
       // Standard Search Mode
       this.mode = "search";
       this.query = p.get("q") || "";
       this.lastQuery = this.query;
-
       // Load common filters
       this.filters.code = p.get("code") || "";
       this.filters.from = p.get("from") || "";
@@ -259,15 +241,12 @@ function app() {
       const cf = p.get("cf");
       this.filters.completionFilter =
         cf === "complete" || cf === "incomplete" ? cf : "all";
-
       const div = p.get("div");
       this.diversity = div && div in DIVERSITY_LEVELS ? div : "off";
     },
-
     syncURL(push = false) {
       const p = new URLSearchParams();
       if (this.lastQuery) p.set("q", this.lastQuery);
-
       if (this.filters.code) p.set("code", this.filters.code);
       if (this.filters.from) p.set("from", this.filters.from);
       if (this.filters.to) p.set("to", this.filters.to);
@@ -278,12 +257,10 @@ function app() {
       if (this.filters.completionFilter !== "all")
         p.set("cf", this.filters.completionFilter);
       if (this.diversity !== "off") p.set("div", this.diversity);
-
       const newUrl = `${location.pathname}?${p}`;
       if (push) history.pushState(null, "", newUrl);
       else history.replaceState(null, "", newUrl);
     },
-
     // ── Actions ──
     doSearch() {
       const q = this.query.trim();
@@ -292,14 +269,22 @@ function app() {
       this.syncURL(true);
       this.refetch();
     },
-
+    searchSimilar(itemId) {
+      // Use the item ID as the query for similarity search
+      this.clearPreviews();
+      this.mode = "search";
+      this.lastQuery = itemId;
+      this.query = ""; // Clear the search input
+      this.syncURL(true);
+      this.refetch();
+      this.toast("info", `Finding videos similar to this one...`);
+    },
     setDiversity(level) {
       if (!(level in DIVERSITY_LEVELS)) return;
       this.diversity = level;
       this.syncURL();
       this.refetch();
     },
-
     // Code autocomplete
     onCodeInputFocus() {
       this.showCodeDropdown = true;
@@ -442,7 +427,6 @@ function app() {
         this.codeSortOrder = by === "count" ? "desc" : "asc";
       }
     },
-
     // ── Fetching ──
     refetch() {
       this.clearPreviews();
@@ -463,7 +447,6 @@ function app() {
           if (gen === this._gen) this.loading = false;
           return;
         }
-
         const res = await fetch(`${API}${params.path}`, {
           method: params.method,
           headers: params.body
@@ -471,24 +454,18 @@ function app() {
             : undefined,
           body: params.body ? JSON.stringify(params.body) : undefined,
         });
-
         if (gen !== this._gen) return;
         this.online = true;
-
         if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
-
         const page = await res.json();
         if (gen !== this._gen) return;
-
         if (reset) {
           this.items = [];
           this.offset = 0;
           this.exhausted = false;
         }
-
         const incoming = page.results.map(normalizeGrouped);
         this.items.push(...incoming);
-
         // Update offset for next page
         if (page.next_offset !== null && page.next_offset !== undefined) {
           this.offset = page.next_offset;
@@ -496,7 +473,6 @@ function app() {
         } else {
           this.exhausted = true;
         }
-
         this.lastTook = page.took_ms ?? null;
         this.$nextTick(() => this.refreshIcons());
       } catch (e) {
@@ -507,7 +483,6 @@ function app() {
         if (gen === this._gen) this.loading = false;
       }
     },
-
     // ── Shared Filter Helpers ──
     _codeList() {
       const raw = (this.filters.code || "").trim();
@@ -531,7 +506,6 @@ function app() {
         ? new Date(this.filters.to + "T23:59:59Z").toISOString()
         : null;
     },
-
     buildParams(reset) {
       // Standard Search Logic using POST /search/
       const body = {
@@ -552,11 +526,9 @@ function app() {
           "preview",
         ],
       };
-
       if (!reset && this.offset) {
         body.offset = this.offset;
       }
-
       // MMR Configuration
       const divLevel = DIVERSITY_LEVELS[this.diversity] ?? 0;
       if (divLevel > 0) {
@@ -566,7 +538,6 @@ function app() {
           candidates_limit: 100,
         };
       }
-
       return {
         kind: "grouped",
         path: `/search/`,
@@ -574,7 +545,6 @@ function app() {
         body: body,
       };
     },
-
     async fetchFacets() {
       try {
         // Fetch Codes
@@ -588,7 +558,6 @@ function app() {
           .map((h) => ({ code: h.value, count: h.count }))
           .filter((c) => c.count >= 10);
         this.codeSuggestions = this.facets.codes.slice(0, 10);
-
         // Fetch Genres
         const genresRes = await fetch(`${API}/facets/`, {
           method: "POST",
@@ -600,7 +569,6 @@ function app() {
           .map((h) => ({ name: h.value, count: h.count }))
           .filter((g) => g.count >= 10);
         this.facets.genres = this.allGenres.slice(0, 20); // Show top 20 in sidebar
-
         // Years are not directly supported as a facet key in the same way unless indexed properly.
         // For now, we'll leave years empty or derive from release_date if needed,
         // but the server schema uses release_date as DATETIME.
@@ -611,7 +579,6 @@ function app() {
         console.error("Failed to fetch facets", e);
       }
     },
-
     // ── Detail Modal ──
     async openDetail(id) {
       this.detail = { open: true, loading: true, video: null };
@@ -624,7 +591,6 @@ function app() {
         // Let's assume we can't fetch details individually for now, or we'd need to add a route.
         // I will comment this out or show a placeholder as the server lacks this endpoint.
         throw new Error("Detail view not supported by current API");
-
         /* 
         const r = await fetch(`${API}/videos/${encodeURIComponent(id)}`);
         if (!r.ok) throw new Error(`Failed to load ${id}`);

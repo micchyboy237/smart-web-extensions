@@ -1,4 +1,4 @@
-# Jet_Apps/web-extensions/smart-web-extensions/missav-extension/server_qdrant/app/services/query.py
+import uuid
 from typing import Dict, List, Optional, Tuple
 
 from app.config import settings
@@ -19,6 +19,14 @@ class QueryService:
         self.sparse_vector_name = settings.SPARSE_VECTOR_NAME
         self.embedding_service = EmbeddingService()
 
+    def _is_valid_uuid(self, query: str) -> bool:
+        """Check if the query string is a valid UUID."""
+        try:
+            uuid.UUID(query)
+            return True
+        except ValueError:
+            return False
+
     def search_videos(
         self,
         query: str,
@@ -31,7 +39,6 @@ class QueryService:
         offset: Optional[int] = None,
     ) -> Tuple[List[Dict], Optional[int]]:
         search_filter = FilterBuilder.build(include_codes, exclude_codes)
-
         with_payload = True
         if payload_fields:
             with_payload = models.PayloadSelectorInclude(include=payload_fields)
@@ -40,8 +47,25 @@ class QueryService:
         final_query = None
         using_vector = None
 
-        # Determine base query vector/document based on mode
-        if mode == "dense":
+        # Check if query is a point ID (UUID)
+        is_point_id = self._is_valid_uuid(query)
+
+        if is_point_id:
+            # Search by point ID - use the stored vector as query
+            final_query = models.NearestQuery(nearest=query)
+            using_vector = self.dense_vector_name
+            # For point ID search, we don't need embedding or sparse vectors
+            # MMR can still be applied if enabled
+            if mmr_params and mmr_params.get("enabled"):
+                diversity = mmr_params.get("diversity", 0.5)
+                candidates_limit = mmr_params.get("candidates_limit", 100)
+                final_query = models.NearestQuery(
+                    nearest=query,
+                    mmr=models.Mmr(
+                        diversity=diversity, candidates_limit=candidates_limit
+                    ),
+                )
+        elif mode == "dense":
             dense_vector = self.embedding_service.embed_query(query)
             final_query = dense_vector
             using_vector = self.dense_vector_name
@@ -67,60 +91,49 @@ class QueryService:
                 )
             )
             final_query = models.FusionQuery(fusion=models.Fusion.RRF)
-            # CRITICAL FIX: Fusion queries cannot use the 'using' field
             using_vector = None
         else:
             raise ValueError(f"Unknown search mode: {mode}")
 
-        # Apply MMR if enabled
-        if mmr_params and mmr_params.get("enabled"):
+        # If not point ID and MMR is enabled, override with MMR query
+        if not is_point_id and mmr_params and mmr_params.get("enabled"):
             diversity = mmr_params.get("diversity", 0.5)
             candidates_limit = mmr_params.get("candidates_limit", 100)
-
-            # MMR requires a NearestQuery wrapper.
-            # We must ensure we have a dense vector for this.
             dense_vector = self.embedding_service.embed_query(query)
-
             mmr_query = models.NearestQuery(
                 nearest=dense_vector,
                 mmr=models.Mmr(diversity=diversity, candidates_limit=candidates_limit),
             )
             final_query = mmr_query
-
-            # If MMR is used, we MUST specify a vector for diversity calculation
             using_vector = self.dense_vector_name
 
-        # Request one extra item to determine if there is a next page
         search_limit = limit + 1
-
         results = self.client.query_points(
             collection_name=self.collection_name,
             prefetch=prefetches if prefetches else None,
             query=final_query,
-            using=using_vector,  # Explicitly pass the vector name (or None for Fusion)
+            using=using_vector,
             query_filter=search_filter
-            if mode != "hybrid" and not (mmr_params and mmr_params.get("enabled"))
+            if not is_point_id
+            and mode != "hybrid"
+            and not (mmr_params and mmr_params.get("enabled"))
             else None,
             limit=search_limit,
             offset=offset,
             with_payload=with_payload,
             with_vectors=False,
         )
-
         processed_results = []
         next_offset = None
-
         points = results.points
         if len(points) > limit:
             next_offset = (offset or 0) + limit
             points = points[:limit]
-
         for point in points:
             payload = point.payload.copy() if point.payload else {}
             payload["score"] = point.score
             payload["id"] = str(point.id)
             processed_results.append(payload)
-
         return processed_results, next_offset
 
     def get_facets(
@@ -132,7 +145,6 @@ class QueryService:
         exclude_codes: Optional[List[str]] = None,
     ) -> List[Dict]:
         facet_filter = FilterBuilder.build(include_codes, exclude_codes)
-
         response = self.client.facet(
             collection_name=self.collection_name,
             key=key,
@@ -140,5 +152,4 @@ class QueryService:
             facet_filter=facet_filter,
             exact=exact,
         )
-
         return [{"value": hit.value, "count": hit.count} for hit in response.hits]
