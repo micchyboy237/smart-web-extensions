@@ -1,17 +1,15 @@
 """
-Qdrant Migration Script for JAV Video Metadata.
+Qdrant Migration Script for JAV Video Metadata (Optimized).
 Fetches codes from an endpoint, retrieves videos per code, and indexes them into Qdrant.
 """
 
 import argparse
-import time
 import uuid
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 
 import requests
 from rich.console import Console
-from tqdm import tqdm
 
 try:
     from qdrant_client import QdrantClient
@@ -66,7 +64,6 @@ class EmbeddingService:
         """Generate dense vectors for a batch of texts using jet_embed."""
         if not texts:
             return []
-        # show_progress=True allows jet_embed to manage its own internal progress bar
         return jet_embed(
             text=texts, model=EMBED_MODEL, return_format="list", show_progress=True
         )
@@ -76,15 +73,11 @@ class EmbeddingService:
         Separate long-form text (details) from short-form text (title/genres).
         Returns: (short_text, long_text)
         """
-        # Short text: Title and Genres (kept intact)
         parts = [f"Title: {video.title}"]
         if video.genres:
             parts.append(f"Genres: {', '.join(video.genres)}")
         short_text = " ".join(parts)
-
-        # Long text: Details (subject to truncation)
         long_text = video.details if video.details else ""
-
         return short_text, long_text
 
     def combine_for_embedding(self, short_text: str, truncated_long_text: str) -> str:
@@ -104,12 +97,14 @@ class JAVVideoStore:
     DENSE_DIM = EMBED_DIMS
 
     def __init__(self, url: str = QDRANT_URL, api_key: Optional[str] = None):
-        # Increase timeout to 300 seconds (5 minutes) to handle large payloads/batches
-        self.client = QdrantClient(url=url, api_key=api_key, timeout=300)
+        # Use gRPC for faster bulk uploads
+        self.client = QdrantClient(
+            url=url, api_key=api_key, timeout=300, prefer_grpc=True
+        )
         self.embedding_service = EmbeddingService()
 
     def create_collection(self, recreate: bool = False):
-        """Create the collection with appropriate vector and payload configurations."""
+        """Create the collection with performance-optimized configurations."""
         if recreate:
             if self.client.collection_exists(self.COLLECTION_NAME):
                 self.client.delete_collection(self.COLLECTION_NAME)
@@ -121,17 +116,30 @@ class JAVVideoStore:
             console.print(
                 f"[blue]Creating collection '{self.COLLECTION_NAME}'...[/blue]"
             )
+
             self.client.create_collection(
                 collection_name=self.COLLECTION_NAME,
                 vectors_config={
                     self.DENSE_VECTOR_NAME: models.VectorParams(
                         size=self.DENSE_DIM,
                         distance=models.Distance.COSINE,
+                        memory=models.Memory.COLD,  # Store vectors on SSD to save RAM
                     ),
                 },
                 sparse_vectors_config={
                     self.SPARSE_VECTOR_NAME: models.SparseVectorParams(),
                 },
+                shard_number=2,  # Parallelize writes across shards
+                optimizers_config=models.OptimizersConfigDiff(
+                    default_segment_number=6,  # Match CPU cores for parallel indexing
+                    max_segment_size=200000,  # Keep segments manageable
+                    indexing_threshold=10000,  # Trigger indexing earlier
+                ),
+                hnsw_config=models.HnswConfigDiff(
+                    m=16,
+                    ef_construct=100,
+                    memory=models.Memory.COLD,  # HNSW index on SSD too
+                ),
             )
             console.print("[green]Collection created.[/green]")
             self._create_payload_indexes()
@@ -165,99 +173,100 @@ class JAVVideoStore:
                     )
         console.print("[dim]Payload indexes configured.[/dim]")
 
-    def upsert_with_retry(self, points: List[models.PointStruct], max_retries: int = 3):
-        """Upsert points with exponential backoff retry logic."""
-        for attempt in range(max_retries):
-            try:
-                self.client.upsert(
-                    collection_name=self.COLLECTION_NAME, points=points, wait=True
-                )
-                return True
-            except Exception as e:
-                wait_time = 2 ** (attempt + 1)
-                console.print(
-                    f"[yellow]Attempt {attempt + 1}/{max_retries} failed: {e}. Retrying in {wait_time}s...[/yellow]"
-                )
-                time.sleep(wait_time)
+    def generate_points(
+        self, codes: List[str]
+    ) -> Generator[models.PointStruct, None, None]:
+        """
+        Generator that fetches, embeds, and yields PointStructs.
+        This allows streaming data to Qdrant without loading everything into memory.
+        """
+        total_codes = len(codes)
 
-        console.print(
-            f"[bold red]Failed to upsert batch after {max_retries} attempts.[/bold red]"
-        )
-        return False
-
-    def upsert_batch(self, videos: List[JavVideo], batch_size: int = 20):
-        """Insert or update a batch of videos using optimized jet_embed batching."""
-        if not videos:
-            return
-
-        console.print(f"  [dim]Processing {len(videos)} videos for embedding...[/dim]")
-
-        # 1. Prepare components
-        short_texts = []
-        long_texts = []
-
-        for v in videos:
-            short, long = self.embedding_service.prepare_search_components(v)
-            short_texts.append(short)
-            long_texts.append(long)
-
-        # 2. Truncate ONLY the long texts (details)
-        # show_progress=True kept as requested
-        truncated_long_texts = truncate_texts(
-            texts=long_texts,
-            model=EMBED_MODEL,
-            max_tokens=150,
-            strict_sentences=True,
-            show_progress=False,
-        )
-
-        # 3. Combine and add prefix
-        final_search_texts = [
-            self.embedding_service.combine_for_embedding(s, t)
-            for s, t in zip(short_texts, truncated_long_texts)
-        ]
-
-        # 4. Generate dense vectors
-        # show_progress=True kept as requested
-        dense_vectors = self.embedding_service.embed_dense_batch(final_search_texts)
-
-        points = []
-        # Use tqdm for the video iteration to track progress without conflicting with rich
-        for i, video in enumerate(
-            tqdm(videos, desc="  Preparing Points", unit="vid", ncols=80)
-        ):
-            point_id = str(uuid.uuid4())
-            points.append(
-                models.PointStruct(
-                    id=point_id,
-                    vector={
-                        self.DENSE_VECTOR_NAME: dense_vectors[i],
-                        self.SPARSE_VECTOR_NAME: models.Document(
-                            text=final_search_texts[i], model="Qdrant/bm25"
-                        ),
-                    },
-                    payload=video.to_dict(),
-                )
+        for idx, code in enumerate(codes, 1):
+            console.print(
+                f"\n[cyan][{idx}/{total_codes}] Fetching & Embedding code: {code}[/cyan]"
             )
 
-            if len(points) >= batch_size:
-                success = self.upsert_with_retry(points)
-                if not success:
-                    console.print(
-                        f"[red]Skipping remaining points for this code due to persistent errors.[/red]"
-                    )
-                    return
-                points = []
+            try:
+                db_rows = get_videos_by_code(code=code, complete_only=False)
+                if not db_rows:
+                    continue
 
-        if points:
-            success = self.upsert_with_retry(points)
-            if not success:
-                console.print(
-                    f"[red]Skipping final batch due to persistent errors.[/red]"
+                videos = [JavVideo(**row) for row in db_rows]
+
+                # 1. Prepare texts
+                short_texts = []
+                long_texts = []
+                for v in videos:
+                    s, l = self.embedding_service.prepare_search_components(v)
+                    short_texts.append(s)
+                    long_texts.append(l)
+
+                # 2. Truncate long texts
+                truncated_long_texts = truncate_texts(
+                    texts=long_texts,
+                    model=EMBED_MODEL,
+                    max_tokens=150,
+                    strict_sentences=True,
+                    show_progress=False,
                 )
-                return
 
-        console.print(f"  [green]Successfully upserted {len(videos)} videos.[/green]")
+                # 3. Combine and embed
+                final_search_texts = [
+                    self.embedding_service.combine_for_embedding(s, t)
+                    for s, t in zip(short_texts, truncated_long_texts)
+                ]
+
+                # Embed the whole batch for this code at once
+                dense_vectors = self.embedding_service.embed_dense_batch(
+                    final_search_texts
+                )
+
+                # 4. Yield Points
+                for i, video in enumerate(videos):
+                    point_id = str(uuid.uuid4())
+                    yield models.PointStruct(
+                        id=point_id,
+                        vector={
+                            self.DENSE_VECTOR_NAME: dense_vectors[i],
+                            self.SPARSE_VECTOR_NAME: models.Document(
+                                text=final_search_texts[i], model="Qdrant/bm25"
+                            ),
+                        },
+                        payload=video.to_dict(),
+                    )
+
+            except Exception as e:
+                console.print(f"[bold red]Error processing code {code}: {e}[/bold red]")
+                continue
+
+    def upsert_all(self, codes: List[str]):
+        """
+        Uses Qdrant's built-in parallel upload helper.
+        """
+        if not codes:
+            console.print("[yellow]No codes to process.[/yellow]")
+            return
+
+        console.print(
+            f"[bold]Starting parallel upload for {len(codes)} codes...[/bold]"
+        )
+
+        # Create a generator for the points
+        points_generator = self.generate_points(codes)
+
+        # upload_points handles batching, parallelism, and retries internally
+        # parallel=4 uses 4 threads to send batches concurrently
+        # batch_size=256 is optimal for network/CPU balance
+        self.client.upload_points(
+            collection_name=self.COLLECTION_NAME,
+            points=points_generator,
+            batch_size=256,
+            parallel=4,
+            max_retries=3,
+        )
+
+        console.print("\n[bold green]Migration completed successfully.[/bold green]")
 
 
 def fetch_codes_from_endpoint() -> List[str]:
@@ -276,49 +285,91 @@ def fetch_codes_from_endpoint() -> List[str]:
         raise
 
 
-def main(recreate: bool = False):
+def normalize_code(code: str) -> str:
+    """Normalize a code for case-insensitive, whitespace-insensitive comparison."""
+    return code.strip().upper()
+
+
+def filter_codes(
+    codes: List[str],
+    include_codes: Optional[List[str]] = None,
+    exclude_codes: Optional[List[str]] = None,
+) -> Tuple[List[str], List[str], List[str], List[str]]:
+    """
+    Apply include (whitelist) then exclude (blacklist) filters to the fetched codes.
+    """
+    fetched_norm: Dict[str, str] = {normalize_code(c): c for c in codes}
+    include_matched: List[str] = []
+    include_unmatched: List[str] = []
+
+    if include_codes:
+        include_set: Set[str] = {normalize_code(c) for c in include_codes if c.strip()}
+        if include_set:
+            working: List[str] = []
+            for code in codes:
+                if normalize_code(code) in include_set:
+                    working.append(code)
+                    include_matched.append(code)
+            matched_norm = {normalize_code(c) for c in include_matched}
+            include_unmatched = [
+                c for c in include_codes if normalize_code(c) not in matched_norm
+            ]
+        else:
+            working = list(codes)
+    else:
+        working = list(codes)
+
+    excluded_matched: List[str] = []
+    if exclude_codes:
+        exclude_set: Set[str] = {normalize_code(c) for c in exclude_codes if c.strip()}
+        if exclude_set:
+            kept: List[str] = []
+            for code in working:
+                if normalize_code(code) in exclude_set:
+                    excluded_matched.append(code)
+                else:
+                    kept.append(code)
+            working = kept
+
+    return working, include_matched, excluded_matched, include_unmatched
+
+
+def main(
+    recreate: bool = False,
+    include_codes: Optional[List[str]] = None,
+    exclude_codes: Optional[List[str]] = None,
+):
     """Main migration logic."""
     store = JAVVideoStore()
     store.create_collection(recreate=recreate)
 
-    # 1. Get all codes
     codes = fetch_codes_from_endpoint()
+    original_count = len(codes)
 
-    if not codes:
-        console.print("[yellow]No codes found to process.[/yellow]")
-        return
-
-    console.print(f"[bold]Starting migration for {len(codes)} codes...[/bold]")
-
-    total_codes = len(codes)
-    failed_codes = []
-
-    for idx, code in enumerate(codes, 1):
-        console.print(f"\n[cyan][{idx}/{total_codes}] Processing code: {code}[/cyan]")
-
-        try:
-            # 2. Fetch videos for THIS specific code only
-            db_rows = get_videos_by_code(code=code, complete_only=False)
-
-            if db_rows:
-                videos = [JavVideo(**row) for row in db_rows]
-                console.print(f"  Found {len(videos)} videos for code '{code}'.")
-
-                # 3. Upsert videos for this code
-                store.upsert_batch(videos)
-            else:
-                console.print(f"  [dim]No videos found for code '{code}'.[/dim]")
-
-        except Exception as e:
-            console.print(f"[bold red]Error processing code {code}: {e}[/bold red]")
-            failed_codes.append(code)
-            # Continue to next code instead of crashing
-
-    console.print("\n[bold green]Migration completed.[/bold green]")
-    if failed_codes:
-        console.print(
-            f"[yellow]Failed codes ({len(failed_codes)}): {failed_codes}[/yellow]"
+    if include_codes or exclude_codes:
+        codes, included_matched, excluded_matched, include_unmatched = filter_codes(
+            codes, include_codes=include_codes, exclude_codes=exclude_codes
         )
+
+        if include_codes:
+            console.print(
+                f"[cyan]Include filter: {len(included_matched)} code(s) matched.[/cyan]"
+            )
+            if include_unmatched:
+                console.print(
+                    f"[yellow]Warning: {len(include_unmatched)} requested include code(s) not found.[/yellow]"
+                )
+
+        if exclude_codes:
+            console.print(
+                f"[cyan]Exclude filter: {len(excluded_matched)} code(s) removed.[/cyan]"
+            )
+
+        console.print(
+            f"[bold]Filtered: {original_count} -> {len(codes)} codes to process.[/bold]"
+        )
+
+    store.upsert_all(codes)
 
 
 if __name__ == "__main__":
@@ -326,8 +377,26 @@ if __name__ == "__main__":
     parser.add_argument(
         "--recreate",
         action="store_true",
-        help="Delete and recreate the Qdrant collection before migrating",
+        help="Delete and recreate the Qdrant collection",
+    )
+    parser.add_argument(
+        "--include-codes",
+        nargs="+",
+        metavar="CODE",
+        default=None,
+        help="Whitelist codes",
+    )
+    parser.add_argument(
+        "--exclude-codes",
+        nargs="+",
+        metavar="CODE",
+        default=None,
+        help="Blacklist codes",
     )
     args = parser.parse_args()
 
-    main(recreate=args.recreate)
+    main(
+        recreate=args.recreate,
+        include_codes=args.include_codes,
+        exclude_codes=args.exclude_codes,
+    )
