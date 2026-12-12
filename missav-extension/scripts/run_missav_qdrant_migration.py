@@ -1,6 +1,7 @@
 """
 Qdrant Migration Script for JAV Video Metadata (Optimized).
 Fetches codes from an endpoint, retrieves videos per code, and indexes them into Qdrant.
+Skips codes that already exist in the target collection.
 """
 
 import argparse
@@ -173,6 +174,44 @@ class JAVVideoStore:
                     )
         console.print("[dim]Payload indexes configured.[/dim]")
 
+    def get_existing_codes(self) -> Set[str]:
+        """
+        Retrieve all unique 'code' values currently stored in the collection.
+        Uses the Facet API with a high limit to get all distinct codes.
+        """
+        if not self.client.collection_exists(self.COLLECTION_NAME):
+            return set()
+
+        console.print(
+            "[cyan]Fetching existing codes from Qdrant to skip duplicates...[/cyan]"
+        )
+
+        existing_codes = set()
+        limit = 10000  # Fetch in batches if necessary, but facet limit usually handles top N
+
+        # We use a very high limit to try and get all codes.
+        # Note: If you have >10k unique codes, you might need to implement pagination
+        # or use scroll, but facet is much faster for simple keyword lists.
+        try:
+            response = self.client.facet(
+                collection_name=self.COLLECTION_NAME,
+                key="code",
+                limit=50000,  # Adjust based on expected number of unique codes
+                exact=True,
+            )
+
+            for hit in response.hits:
+                existing_codes.add(hit.value)
+
+            console.print(
+                f"[green]Found {len(existing_codes)} existing codes in Qdrant.[/green]"
+            )
+
+        except Exception as e:
+            console.print(f"[bold red]Error fetching existing codes: {e}[/bold red]")
+
+        return existing_codes
+
     def generate_points(
         self, codes: List[str]
     ) -> Generator[models.PointStruct, None, None]:
@@ -292,16 +331,18 @@ def normalize_code(code: str) -> str:
 
 def filter_codes(
     codes: List[str],
+    existing_codes: Set[str],
     include_codes: Optional[List[str]] = None,
     exclude_codes: Optional[List[str]] = None,
 ) -> Tuple[List[str], List[str], List[str], List[str]]:
     """
-    Apply include (whitelist) then exclude (blacklist) filters to the fetched codes.
+    Apply include (whitelist), exclude (blacklist), and existing (skip) filters.
     """
     fetched_norm: Dict[str, str] = {normalize_code(c): c for c in codes}
     include_matched: List[str] = []
     include_unmatched: List[str] = []
 
+    # 1. Apply Include Filter
     if include_codes:
         include_set: Set[str] = {normalize_code(c) for c in include_codes if c.strip()}
         if include_set:
@@ -319,6 +360,7 @@ def filter_codes(
     else:
         working = list(codes)
 
+    # 2. Apply Exclude Filter
     excluded_matched: List[str] = []
     if exclude_codes:
         exclude_set: Set[str] = {normalize_code(c) for c in exclude_codes if c.strip()}
@@ -331,7 +373,26 @@ def filter_codes(
                     kept.append(code)
             working = kept
 
-    return working, include_matched, excluded_matched, include_unmatched
+    # 3. Apply Existing Codes Filter (Skip Duplicates)
+    skipped_existing: List[str] = []
+    final_working: List[str] = []
+
+    # Normalize existing codes for comparison
+    existing_norm = {normalize_code(c) for c in existing_codes}
+
+    for code in working:
+        if normalize_code(code) in existing_norm:
+            skipped_existing.append(code)
+        else:
+            final_working.append(code)
+
+    return (
+        final_working,
+        include_matched,
+        excluded_matched,
+        include_unmatched,
+        skipped_existing,
+    )
 
 
 def main(
@@ -343,13 +404,27 @@ def main(
     store = JAVVideoStore()
     store.create_collection(recreate=recreate)
 
+    # Fetch all candidate codes
     codes = fetch_codes_from_endpoint()
     original_count = len(codes)
 
-    if include_codes or exclude_codes:
-        codes, included_matched, excluded_matched, include_unmatched = filter_codes(
-            codes, include_codes=include_codes, exclude_codes=exclude_codes
+    # Get codes already in Qdrant
+    existing_codes = store.get_existing_codes()
+
+    if include_codes or exclude_codes or existing_codes:
+        result = filter_codes(
+            codes,
+            existing_codes=existing_codes,
+            include_codes=include_codes,
+            exclude_codes=exclude_codes,
         )
+        (
+            codes,
+            included_matched,
+            excluded_matched,
+            include_unmatched,
+            skipped_existing,
+        ) = result
 
         if include_codes:
             console.print(
@@ -357,7 +432,7 @@ def main(
             )
             if include_unmatched:
                 console.print(
-                    f"[yellow]Warning: {len(include_unmatched)} requested include code(s) not found.[/yellow]"
+                    f"[yellow]Warning: {len(include_unmatched)} requested include code(s) not found in source.[/yellow]"
                 )
 
         if exclude_codes:
@@ -365,8 +440,13 @@ def main(
                 f"[cyan]Exclude filter: {len(excluded_matched)} code(s) removed.[/cyan]"
             )
 
+        if existing_codes:
+            console.print(
+                f"[dim]Duplicate filter: {len(skipped_existing)} existing code(s) skipped.[/dim]"
+            )
+
         console.print(
-            f"[bold]Filtered: {original_count} -> {len(codes)} codes to process.[/bold]"
+            f"[bold]Filtered: {original_count} -> {len(codes)} new codes to process.[/bold]"
         )
 
     store.upsert_all(codes)
