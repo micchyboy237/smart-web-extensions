@@ -18,14 +18,11 @@ try:
     from qdrant_client.http import models
 except ImportError:
     raise ImportError("Please install required packages: pip install qdrant-client")
-
 from jet.adapters.llama_cpp.config import EMBED_MODEL, EMBED_QUERY_PREFIX
 from jet.adapters.llama_cpp.embed_utils import embed as jet_embed
 from jet.db.qdrant.config import QDRANT_URL
 
 console = Console()
-
-# Configuration
 OUTPUT_DIR = Path(__file__).parent / "generated" / Path(__file__).stem
 shutil.rmtree(OUTPUT_DIR, ignore_errors=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -39,43 +36,90 @@ class JAVSearchEngine:
     """Reusable search logic for JAV videos in Qdrant."""
 
     def __init__(self, url: str = QDRANT_URL, api_key: str = None):
-        self.client = QdrantClient(url=url, api_key=api_key)
+        self.client = QdrantClient(
+            url=url, api_key=api_key, timeout=30, prefer_grpc=False
+        )
 
     def _embed_query(self, query: str) -> List[float]:
         """Embed a single query string."""
-        # Apply Query Prefix for better semantic separation
+        console.print(f"[dim]Embedding query: '{query}'[/dim]")
         if EMBED_QUERY_PREFIX:
             query = f"{EMBED_QUERY_PREFIX}{query}"
 
-        return jet_embed(text=query, model=EMBED_MODEL, return_format="list")[0]
+        # Call jet_embed with a list containing the single query to ensure batch format
+        # This avoids ambiguity between single-vector and batch-vector returns
+        result_batch = jet_embed(text=[query], model=EMBED_MODEL, return_format="list")
+
+        console.print(
+            f"[dim]Raw result type: {type(result_batch)}, Length: {len(result_batch) if hasattr(result_batch, '__len__') else 'N/A'}[/dim]"
+        )
+
+        if not result_batch:
+            raise ValueError("Embedding function returned empty result")
+
+        result = result_batch[0]
+        console.print(
+            f"[dim]First element type: {type(result)}, Length: {len(result) if hasattr(result, '__len__') else 'N/A'}[/dim]"
+        )
+
+        # Ensure it is a standard Python list of floats
+        if hasattr(result, "tolist"):
+            result = result.tolist()
+        elif isinstance(result, list):
+            result = [float(x) for x in result]
+        else:
+            console.print(
+                f"[red]Unexpected embedding result type: {type(result)}. Value: {result}[/red]"
+            )
+            raise TypeError(f"Expected list or array, got {type(result)}")
+
+        if not result:
+            raise ValueError("Embedding vector is empty")
+
+        # Verify first few elements
+        console.print(
+            f"[dim]First 3 elements: {result[:3]} (Types: {[type(x).__name__ for x in result[:3]]})[/dim]"
+        )
+
+        return result
 
     def search_hybrid(self, query: str, limit: int = 10) -> List[Dict]:
         """
         Perform hybrid search combining semantic (dense) and keyword (sparse) results.
         """
-        dense_query = self._embed_query(query)
+        dense_vector = self._embed_query(query)
+
+        console.print(
+            f"[dim]Creating dense prefetch with vector length: {len(dense_vector)}[/dim]"
+        )
+
+        # Pass the vector directly as the query for the prefetch
+        # This avoids NearestQuery wrapper issues and matches official docs
+        dense_prefetch = models.Prefetch(
+            query=dense_vector,
+            using=DENSE_VECTOR_NAME,
+            limit=limit * 2,
+        )
+
+        sparse_prefetch = models.Prefetch(
+            query=models.Document(text=query, model="Qdrant/bm25"),
+            using=SPARSE_VECTOR_NAME,
+            limit=limit * 2,
+        )
+
+        console.print(
+            f"[dim]Executing hybrid search on collection: {COLLECTION_NAME}[/dim]"
+        )
 
         results = self.client.query_points(
             collection_name=COLLECTION_NAME,
-            prefetch=[
-                models.Prefetch(
-                    query=dense_query,
-                    using=DENSE_VECTOR_NAME,
-                    limit=limit * 2,
-                ),
-                models.Prefetch(
-                    query=models.Document(text=query, model="Qdrant/bm25"),
-                    using=SPARSE_VECTOR_NAME,
-                    limit=limit * 2,
-                ),
-            ],
+            prefetch=[dense_prefetch, sparse_prefetch],
             query=models.FusionQuery(fusion=models.Fusion.RRF),
             limit=limit,
             with_payload=True,
             with_vectors=False,
         )
 
-        # Add score to payload for saving/charting
         processed_results = []
         for point in results.points:
             payload = point.payload.copy() if point.payload else {}
@@ -100,13 +144,11 @@ class JAVSearchEngine:
             with_payload=True,
             with_vectors=False,
         )
-
         processed_results = []
         for point in results.points:
             payload = point.payload.copy() if point.payload else {}
             payload["_id"] = str(point.id)
             processed_results.append(payload)
-
         return processed_results
 
 
@@ -120,8 +162,6 @@ def save_results_to_json(filename: str, data: Any):
 
 def generate_charts(all_results: Dict[str, List[Dict]]):
     """Generate insightful charts from search results."""
-
-    # 1. Bar Chart: Number of results per query
     queries = list(all_results.keys())
     counts = [len(res) for res in all_results.values()]
 
@@ -132,8 +172,6 @@ def generate_charts(all_results: Dict[str, List[Dict]]):
         plt.xlabel("Query")
         plt.ylabel("Result Count")
         plt.xticks(rotation=45, ha="right")
-
-        # Add value labels on bars
         for bar in bars:
             height = bar.get_height()
             plt.text(
@@ -143,28 +181,28 @@ def generate_charts(all_results: Dict[str, List[Dict]]):
                 ha="center",
                 va="bottom",
             )
-
         plt.tight_layout()
         chart_path = OUTPUT_DIR / "result_counts.png"
         plt.savefig(chart_path)
         plt.close()
         console.print(f"[green]Saved chart:[/green] {chart_path.name}")
 
-    # 2. Score Distribution for the first query that has results
-    for query, results in all_results.items():
-        if results and "_score" in results[0]:
-            scores = [r.get("_score", 0) for r in results]
-            plt.figure(figsize=(10, 6))
-            plt.hist(scores, bins=10, color="coral", edgecolor="black")
-            plt.title(f'Score Distribution for Query: "{query}"')
-            plt.xlabel("RRF Score")
-            plt.ylabel("Frequency")
-            plt.tight_layout()
-            score_chart_path = OUTPUT_DIR / f"score_dist_{query.replace(' ', '_')}.png"
-            plt.savefig(score_chart_path)
-            plt.close()
-            console.print(f"[green]Saved chart:[/green] {score_chart_path.name}")
-            break  # Only do one for brevity
+        for query, results in all_results.items():
+            if results and "_score" in results[0]:
+                scores = [r.get("_score", 0) for r in results]
+                plt.figure(figsize=(10, 6))
+                plt.hist(scores, bins=10, color="coral", edgecolor="black")
+                plt.title(f'Score Distribution for Query: "{query}"')
+                plt.xlabel("RRF Score")
+                plt.ylabel("Frequency")
+                plt.tight_layout()
+                score_chart_path = (
+                    OUTPUT_DIR / f"score_dist_{query.replace(' ', '_')}.png"
+                )
+                plt.savefig(score_chart_path)
+                plt.close()
+                console.print(f"[green]Saved chart:[/green] {score_chart_path.name}")
+                break
 
 
 def display_results_table(query: str, results: List[Dict]):
@@ -176,7 +214,7 @@ def display_results_table(query: str, results: List[Dict]):
     table.add_column("Title", style="green")
     table.add_column("Score", justify="right", style="yellow")
 
-    for i, r in enumerate(results[:5]):  # Show top 5
+    for i, r in enumerate(results[:5]):
         table.add_row(
             str(i + 1),
             r.get("code", "N/A"),
@@ -184,20 +222,24 @@ def display_results_table(query: str, results: List[Dict]):
             r.get("title", "N/A")[:50] + "...",
             f"{r.get('_score', 0):.4f}",
         )
-
     console.print(table)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Search JAV videos in Qdrant")
     parser.add_argument(
+        "-q",
         "--queries",
         nargs="+",
         default=["wife cuckold", "mother son"],
         help="List of search queries",
     )
     parser.add_argument(
-        "--limit", type=int, default=10, help="Number of results per query"
+        "-l",
+        "--limit",
+        type=int,
+        default=10,
+        help="Number of results per query",
     )
     args = parser.parse_args()
 
@@ -214,20 +256,20 @@ def main():
             results = engine.search_hybrid(query, limit=args.limit)
             all_results[query] = results
 
-            # Display top results
             if results:
                 display_results_table(query, results)
             else:
                 console.print("[yellow]No results found.[/yellow]")
 
-            # Save individual query results
             save_results_to_json(f"results_{query.replace(' ', '_')}.json", results)
 
         except Exception as e:
             console.print(f"[red]Error searching for '{query}': {e}[/red]")
+            import traceback
+
+            traceback.print_exc()
             all_results[query] = []
 
-    # Save all inputs and outputs summary
     input_config = {
         "queries": args.queries,
         "limit": args.limit,
@@ -238,11 +280,9 @@ def main():
         "all_results_summary.json", {q: len(r) for q, r in all_results.items()}
     )
 
-    # Generate Charts
     console.print("\n[bold]Generating Charts...[/bold]")
     generate_charts(all_results)
 
-    # Display Saved Files
     console.print(f"\n[bold green]Saved Files in {OUTPUT_DIR.name}/:[/bold green]")
     for f in sorted(OUTPUT_DIR.iterdir()):
         if f.is_file():
