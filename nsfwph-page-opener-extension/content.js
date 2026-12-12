@@ -13,56 +13,17 @@
   function logError(...args) {
     console.error("[PTO-CS]", ...args);
   }
+
   // ============================================================
   // CONFIGURATION
   // ============================================================
   const DELAY_BETWEEN_TABS_MS = 800;
   const DELAY_FOR_PAGE_LOAD_MS = 2000;
   const EXCLUDED_FORUM_TEXT = "Non-Pinay Videos";
+
   // ============================================================
   // PAGE STRUCTURE STRATEGIES
   // ============================================================
-
-  // ✅ NEW: Strategy for standard XenForo Struct Item Layout (Popular Today, New Posts, etc.)
-  const StructItemStrategy = {
-    name: "StructItem (Standard XF)",
-    getRows() {
-      // Targets the specific structure found in nsfwph.org popular/new posts
-      return document.querySelectorAll(".structItem.structItem--thread");
-    },
-    getForumName(row) {
-      // Forum name is usually in .structItem-minor -> .mc-fl-feedSourceLink or similar
-      const forumLink =
-        row.querySelector(".mc-fl-feedSourceLink") ||
-        row.querySelector(".structItem-parts a[href^='/forums/']");
-      return forumLink ? forumLink.textContent.trim() : "";
-    },
-    getTitleLink(row) {
-      // Title is in .structItem-title -> a
-      return row.querySelector(".structItem-title a");
-    },
-    getNextButton() {
-      return document.querySelector(
-        "a.pageNav-jump--next, a.pageNavSimple-el--next",
-      );
-    },
-    isValidRow(row) {
-      const titleLink = this.getTitleLink(row);
-      return titleLink && titleLink.getAttribute("href");
-    },
-    getTimestamp(row) {
-      // Try data-fl-date first (often present in custom builds), then time.u-dt
-      if (row.dataset.flDate) {
-        return parseInt(row.dataset.flDate, 10);
-      }
-      const timeEl = row.querySelector("time.u-dt");
-      if (timeEl && timeEl.dataset.timestamp) {
-        return parseInt(timeEl.dataset.timestamp, 10);
-      }
-      return null;
-    },
-  };
-
   const Structure1Strategy = {
     name: "Structure1 (Block Rows)",
     getRows() {
@@ -164,23 +125,8 @@
     },
   };
   const StrategyRegistry = {
-    // ✅ UPDATED: Added StructItemStrategy to the list
-    strategies: [
-      StructItemStrategy,
-      Structure1Strategy,
-      Structure2Strategy,
-      DataListStrategy,
-    ],
+    strategies: [Structure1Strategy, Structure2Strategy, DataListStrategy],
     detect() {
-      // ✅ UPDATED: Check for StructItem first as it's the most common modern XF layout
-      const structItems = StructItemStrategy.getRows();
-      if (structItems.length > 0) {
-        log(
-          `📋 Detected page structure: ${StructItemStrategy.name} (${structItems.length} items)`,
-        );
-        return StructItemStrategy;
-      }
-
       const dataListRows = DataListStrategy.getRows();
       if (dataListRows.length > 0) {
         log(
@@ -198,8 +144,8 @@
         log(`📋 Detected page structure: ${Structure2Strategy.name}`);
         return Structure2Strategy;
       }
-      log("⚠️ No rows detected, defaulting to StructItem");
-      return StructItemStrategy;
+      log("⚠️ No rows detected, defaulting to Structure1");
+      return Structure1Strategy;
     },
     setStrategy(strategyName) {
       const strategy = this.strategies.find((s) =>
@@ -212,6 +158,7 @@
       return this.detect();
     },
   };
+
   // ============================================================
   // STATE
   // ============================================================
@@ -228,9 +175,11 @@
   let currentPanelType = "structured";
   let daysBackFilter = 0;
   let autoTriggerReaction = false;
+
   // ============================================================
   // STORAGE HELPERS (Consolidated to chrome.storage.local)
   // ============================================================
+
   /**
    * Loads all panel settings from chrome.storage.local
    */
@@ -255,6 +204,7 @@
       logWarn("Failed to load settings:", e);
     }
   }
+
   /**
    * Saves current panel settings to chrome.storage.local
    */
@@ -272,6 +222,7 @@
       logWarn("Failed to save settings:", e);
     }
   }
+
   // ============================================================
   // DATE FILTERING HELPER
   // ============================================================
@@ -283,18 +234,14 @@
     const cutoffTime = now - daysBack * 24 * 60 * 60; // daysBack days in seconds
     return timestamp >= cutoffTime;
   }
+
   // ============================================================
   // COMMUNICATION WITH BACKGROUND WORKER
   // ============================================================
   async function checkAndOpenTab(url) {
     log("📡 [REQ] Sending CHECK_AND_OPEN to background:", url);
 
-    // ✅ SAFETY CHECK: Ensure chrome.runtime is available
-    if (!chrome || !chrome.runtime || !chrome.runtime.sendMessage) {
-      logWarn("⚠️ [REQ] chrome.runtime not available. Skipping message send.");
-      return { opened: false, error: "Extension context not ready" };
-    }
-
+    // ✅ NEW: Extract thread start date if on a thread page
     let threadTimestamp = null;
     if (isThreadsPage()) {
       const timeEl = document.querySelector(".p-body-header time.u-dt");
@@ -305,54 +252,38 @@
     }
 
     return new Promise((resolve) => {
-      try {
-        chrome.runtime.sendMessage(
-          {
-            type: "CHECK_AND_OPEN",
-            url,
-            threadTimestamp,
-          },
-          (response) => {
-            if (chrome.runtime.lastError) {
-              logWarn("📡 Message error:", chrome.runtime.lastError.message);
-              resolve({
+      chrome.runtime.sendMessage(
+        {
+          type: "CHECK_AND_OPEN",
+          url,
+          threadTimestamp, // ✅ NEW: Pass timestamp to background
+        },
+        (response) => {
+          if (chrome.runtime.lastError) {
+            logWarn("📡 Message error:", chrome.runtime.lastError.message);
+            resolve({ opened: false, error: chrome.runtime.lastError.message });
+          } else {
+            log("📡 [RES] Response received:", response);
+            resolve(
+              response || {
                 opened: false,
-                error: chrome.runtime.lastError.message,
-              });
-            } else {
-              log("📡 [RES] Response received:", response);
-              resolve(
-                response || {
-                  opened: false,
-                  error: "No response from background",
-                },
-              );
-            }
-          },
-        );
-      } catch (e) {
-        logError("❌ Failed to send message:", e);
-        resolve({ opened: false, error: e.message });
-      }
+                error: "No response from background",
+              },
+            );
+          }
+        },
+      );
     });
   }
 
   async function getStats() {
-    if (!chrome || !chrome.runtime || !chrome.runtime.sendMessage) {
-      return {};
-    }
-
     return new Promise((resolve) => {
-      try {
-        chrome.runtime.sendMessage({ type: "GET_STATS" }, (response) => {
-          resolve(response || {});
-        });
-      } catch (e) {
-        logError("❌ Failed to get stats:", e);
-        resolve({});
-      }
+      chrome.runtime.sendMessage({ type: "GET_STATS" }, (response) => {
+        resolve(response || {});
+      });
     });
   }
+
   // ============================================================
   // PANEL DETECTION & CREATION
   // ============================================================
@@ -362,11 +293,14 @@
       /\/posts\/\d+/.test(window.location.href)
     );
   }
+
   async function createPanel() {
     // ✅ Load settings first
     await loadPanelSettings();
+
     const panel = document.createElement("div");
     panel.id = "pto-panel";
+
     if (isThreadsPage()) {
       currentPanelType = "threads";
       panel.innerHTML = await loadThreadsPanelHTML();
@@ -376,8 +310,10 @@
       panel.innerHTML = await loadStructuredPanelHTML();
       setupStructuredPanel(panel);
     }
+
     document.body.appendChild(panel);
   }
+
   async function loadStructuredPanelHTML() {
     // In production, this would fetch from panel-structured.html
     // For now, we'll use inline HTML
@@ -430,6 +366,7 @@
       </div>
     `;
   }
+
   async function loadThreadsPanelHTML() {
     return `
       <div class="pto-panel-content">
@@ -462,6 +399,7 @@
       </div>
     `;
   }
+
   function setupStructuredPanel(panel) {
     panel
       .querySelector(".pto-start-btn")
@@ -509,12 +447,14 @@
       updateAvailableCount();
     }, 500);
   }
+
   function setupThreadsPanel(panel) {
     // Fire and forget, or handle promise if needed
     analyzeThreadContent(panel).catch((err) => {
       logError("Failed to analyze thread:", err);
       updateStatus("Error analyzing thread");
     });
+
     // ✅ NEW: Auto-reaction toggle listener
     const autoReactionToggle = panel.querySelector(".pto-auto-reaction-toggle");
     if (autoReactionToggle) {
@@ -524,6 +464,7 @@
           `🔄 Auto-trigger reaction: ${autoTriggerReaction ? "ENABLED" : "DISABLED"}`,
         );
         await savePanelSettings();
+
         // If enabled and no reaction yet, trigger immediately
         if (autoTriggerReaction) {
           const reactionInfo = await getReactionInfo();
@@ -539,24 +480,31 @@
       });
     }
   }
+
   // ============================================================
   // THREADS PANEL FUNCTIONALITY
   // ============================================================
   async function analyzeThreadContent(panel) {
     updateStatus("Analyzing thread content...");
+
     try {
       // Get reaction info (includes video detection now)
       const reactionInfo = await getReactionInfo();
+
       // ✅ NEW: Extract and display video information
       updateVideoInfo(panel, reactionInfo);
+
       updateBbCodeBlocks(panel, null);
       updateReactionInfo(panel, reactionInfo);
+
       const reactionsToShow = reactionInfo.hasReaction
         ? reactionInfo.requiredReactions.filter(
             (r) => r.id !== reactionInfo.currentReaction.id,
           )
         : reactionInfo.requiredReactions;
+
       showReactionButtons(panel, reactionsToShow, reactionInfo.currentReaction);
+
       // Auto-trigger first reaction if enabled
       if (
         autoTriggerReaction &&
@@ -568,10 +516,12 @@
           `🎯 [AUTO-REACT] Triggering first reaction: ${firstReaction.title}`,
         );
         updateStatus(`Auto-triggering: ${firstReaction.title}...`);
+
         await sleep(500);
         await triggerReaction(firstReaction.href, firstReaction.id);
         return;
       }
+
       // Update status
       if (reactionInfo.hasReaction) {
         updateStatus(`Ready (Reacted: ${reactionInfo.currentReaction.title})`);
@@ -583,6 +533,7 @@
       updateStatus("Error analyzing thread");
     }
   }
+
   /**
    * Dynamically waits for the .reactTooltip to appear using MutationObserver.
    * This is significantly faster and more reliable than a static setTimeout.
@@ -649,6 +600,7 @@
       }, maxWaitMs);
     });
   }
+
   async function getReactionInfo() {
     const mainPost =
       document.querySelector(".js-post:first-of-type") ||
@@ -658,21 +610,15 @@
     let availableReactions = [];
     let requiredReactions = [];
 
-    // ✅ UPDATED: Detect both Video and Iframe elements
+    // ✅ NEW: Video detection
+    let videoDetails = [];
     const videoElements = document.querySelectorAll("video");
-    const iframeElements = document.querySelectorAll("iframe");
-    const hasMediaElement =
-      videoElements.length > 0 || iframeElements.length > 0;
+    const hasVideoElement = videoElements.length > 0;
 
     log(`🔍 [THREAD-ANALYSIS] Main post element found: ${!!mainPost}`);
-    log(
-      `🎥 [THREAD-ANALYSIS] Found ${videoElements.length} videos and ${iframeElements.length} iframes`,
-    );
+    log(`🎥 [THREAD-ANALYSIS] Found ${videoElements.length} video elements`);
 
-    // Extract media details for UI
-    let mediaDetails = [];
-
-    // Process Videos
+    // Extract video details
     videoElements.forEach((video, index) => {
       const src =
         video.src || video.querySelector("source")?.src || "Unknown source";
@@ -681,6 +627,7 @@
       const width = video.videoWidth || 0;
       const height = video.videoHeight || 0;
 
+      // Try to find parent container for context
       const parentBlock =
         video.closest(".bbCodeBlock") ||
         video.closest(".message-body") ||
@@ -691,40 +638,14 @@
           : "Message Body"
         : "Unknown";
 
-      mediaDetails.push({
+      videoDetails.push({
         index: index + 1,
-        type: "video",
-        src: src.substring(0, 100),
+        src: src.substring(0, 100), // Truncate long URLs
         poster: poster,
         duration: duration,
         dimensions: `${width}x${height}`,
         context: context,
         element: video,
-      });
-    });
-
-    // ✅ NEW: Process Iframes
-    iframeElements.forEach((iframe, index) => {
-      const src = iframe.src || "Unknown source";
-      const parentBlock =
-        iframe.closest(".bbCodeBlock") ||
-        iframe.closest(".message-body") ||
-        iframe.parentElement;
-      const context = parentBlock
-        ? parentBlock.classList.contains("bbCodeBlock")
-          ? "BBCode Block"
-          : "Message Body"
-        : "Unknown";
-
-      mediaDetails.push({
-        index: index + 1,
-        type: "iframe",
-        src: src.substring(0, 100),
-        poster: "",
-        duration: 0,
-        dimensions: "N/A",
-        context: context,
-        element: iframe,
       });
     });
 
@@ -734,9 +655,9 @@
         currentReaction,
         availableReactions,
         requiredReactions,
-        hasMedia: hasMediaElement,
-        mediaCount: videoElements.length + iframeElements.length,
-        mediaDetails: mediaDetails,
+        hasVideo: hasVideoElement,
+        videoCount: videoElements.length,
+        videoDetails: videoDetails,
       };
     }
 
@@ -837,7 +758,7 @@
     }
 
     log(
-      `📊 [THREAD-ANALYSIS] Summary: hasReaction=${hasReaction}, media=${mediaDetails.length}, required=${requiredReactions.length}, available=${availableReactions.length}`,
+      `📊 [THREAD-ANALYSIS] Summary: hasReaction=${hasReaction}, videos=${videoDetails.length}, required=${requiredReactions.length}, available=${availableReactions.length}`,
     );
 
     return {
@@ -845,53 +766,54 @@
       currentReaction,
       availableReactions,
       requiredReactions,
-      hasMedia: hasMediaElement,
-      mediaCount: videoElements.length + iframeElements.length,
-      mediaDetails: mediaDetails,
+      hasVideo: hasVideoElement,
+      videoCount: videoElements.length,
+      videoDetails: videoDetails,
     };
   }
+
   function updateVideoInfo(panel, reactionInfo) {
     const container = panel.querySelector(".pto-video-list");
     if (!container) return;
 
-    if (!reactionInfo.hasMedia || reactionInfo.mediaCount === 0) {
+    if (!reactionInfo.hasVideo || reactionInfo.videoCount === 0) {
       container.innerHTML =
-        '<p style="color:#aaa;font-size:12px;">No videos or iframes detected</p>';
+        '<p style="color:#aaa;font-size:12px;">No videos detected</p>';
       return;
     }
 
     let html = "";
-    reactionInfo.mediaDetails.forEach((media, index) => {
-      const isVideo = media.type === "video";
-      const icon = isVideo ? "🎥" : "🌐";
-      const title = isVideo ? `Video #${media.index}` : `Embed #${media.index}`;
-
-      // Format duration for videos only
-      let durationStr = "N/A";
-      if (isVideo && media.duration > 0) {
-        const minutes = Math.floor(media.duration / 60);
-        const seconds = Math.floor(media.duration % 60);
-        durationStr = `${minutes}:${seconds.toString().padStart(2, "0")}`;
-      }
+    reactionInfo.videoDetails.forEach((video, index) => {
+      // Format duration
+      const minutes = Math.floor(video.duration / 60);
+      const seconds = Math.floor(video.duration % 60);
+      const durationStr =
+        video.duration > 0
+          ? `${minutes}:${seconds.toString().padStart(2, "0")}`
+          : "Unknown";
 
       html += `
         <div class="pto-video-item" style="margin-bottom:8px;padding:8px;background:#16213e;border-radius:4px;border-left: 3px solid #4caf50;">
           <div style="font-size:11px;color:#4caf50;margin-bottom:4px;font-weight:bold;">
-            ${icon} ${title}
+            🎥 Video #${video.index}
           </div>
           <div style="font-size:10px;color:#ffd700;margin-bottom:4px;">
-            📍 Location: ${escapeHtml(media.context)}
+            📍 Location: ${escapeHtml(video.context)}
           </div>
-          ${isVideo ? `<div style="font-size:10px;color:#aaa;margin-bottom:4px;">⏱️ Duration: ${durationStr} | 📐 Size: ${media.dimensions}</div>` : ""}
+          <div style="font-size:10px;color:#aaa;margin-bottom:4px;">
+            ⏱️ Duration: ${durationStr} | 📐 Size: ${video.dimensions}
+          </div>
           <div style="font-size:9px;color:#888;word-break:break-all;line-height:1.3;">
-            🔗 ${escapeHtml(media.src)}
+            🔗 ${escapeHtml(video.src)}
           </div>
-          ${isVideo && media.poster ? `<div style="margin-top:6px;"><img src="${escapeHtml(media.poster)}" style="max-width:100%;border-radius:3px;cursor:pointer;" onclick="window.open('${escapeHtml(media.src)}', '_blank')" title="Click to open video"></div>` : ""}
+          ${video.poster ? `<div style="margin-top:6px;"><img src="${escapeHtml(video.poster)}" style="max-width:100%;border-radius:3px;cursor:pointer;" onclick="window.open('${escapeHtml(video.src)}', '_blank')" title="Click to open video"></div>` : ""}
         </div>
       `;
     });
+
     container.innerHTML = html;
   }
+
   function updateBbCodeBlocks(panel, bbCodeBlocks) {
     const container = panel.querySelector(".pto-bbcode-list");
     if (!container) return;
@@ -935,6 +857,7 @@
     });
     container.innerHTML = html;
   }
+
   function updateReactionInfo(panel, reactionInfo) {
     const container = panel.querySelector(".pto-reaction-info");
     if (!container) return;
@@ -953,6 +876,7 @@
       `;
     }
   }
+
   function showReactionButtons(
     panel,
     availableReactions,
@@ -988,6 +912,7 @@
       });
     });
   }
+
   async function triggerReaction(href, reactionId) {
     log(`🎯 Triggering reaction: ${reactionId} via ${href}`);
     updateStatus("Triggering reaction...");
@@ -1014,6 +939,7 @@
       updateStatus("Failed to trigger reaction");
     }
   }
+
   // ============================================================
   // STRUCTURED PANEL FUNCTIONS (existing logic)
   // ============================================================
@@ -1023,6 +949,7 @@
       el.textContent = currentStrategy.name;
     }
   }
+
   function countAvailableRows() {
     if (!currentStrategy) {
       currentStrategy = StrategyRegistry.detect();
@@ -1034,8 +961,6 @@
         !DataListStrategy.getForumName(row).includes(EXCLUDED_FORUM_TEXT) &&
         isWithinDaysBack(DataListStrategy.getTimestamp(row), daysBackFilter),
     ).length;
-
-    // ✅ UPDATED: Use currentStrategy which might now be StructItemStrategy
     const rows = currentStrategy.getRows();
     let available = 0;
     let excluded = 0;
@@ -1063,6 +988,7 @@
       mainStrategyAvailable: available,
     };
   }
+
   function updateAvailableCount() {
     const countEl = document.querySelector(".pto-available-count");
     if (!countEl) return;
@@ -1076,6 +1002,7 @@
     }
     countEl.textContent = displayText;
   }
+
   function appendDebugLog(msg) {
     if (!DEBUG) return;
     const logEl = document.querySelector(".pto-debug-log");
@@ -1087,6 +1014,7 @@
     logEl.textContent += `[${time}] ${msg}\n`;
     logEl.scrollTop = logEl.scrollHeight;
   }
+
   function highlightRow(rowElement) {
     const prev = document.querySelector(".pto-active-row");
     if (prev) prev.classList.remove("pto-active-row");
@@ -1095,10 +1023,12 @@
       rowElement.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }
+
   function clearHighlight() {
     const active = document.querySelector(".pto-active-row");
     if (active) active.classList.remove("pto-active-row");
   }
+
   // ============================================================
   // CORE LOGIC (existing)
   // ============================================================
@@ -1160,6 +1090,7 @@
       await processCurrentPage();
     }
   }
+
   function stopProcess() {
     isRunning = false;
     clearHighlight();
@@ -1169,6 +1100,7 @@
     updateStatus(summary);
     toggleButtons(false);
   }
+
   async function processDataListRows() {
     if (!isRunning) return;
     const rows = DataListStrategy.getRows();
@@ -1241,6 +1173,7 @@
     log(`✅ Data list processing complete. Opened: ${openedCount}`);
     appendDebugLog(`DATALIST | Complete | opened=${openedCount}`);
   }
+
   async function processCurrentPage() {
     if (!isRunning || (useTargetLimit && openedCount >= targetCount)) {
       if (useTargetLimit && openedCount >= targetCount) {
@@ -1346,6 +1279,7 @@
       }
     }
   }
+
   // ============================================================
   // UTILITIES
   // ============================================================
@@ -1357,18 +1291,13 @@
       let checks = 0;
       const checkInterval = setInterval(() => {
         checks++;
-        // ✅ UPDATED: Also check for structItemContainer
         const rows1 = document.querySelectorAll(
           "li.block-row.js-inlineModContainer",
         );
         const rows2 = document.querySelectorAll(
           "article.message--articlePreview.js-inlineModContainer",
         );
-        const rows3 = document.querySelectorAll(
-          ".structItem.structItem--thread",
-        );
-
-        if (rows1.length > 0 || rows2.length > 0 || rows3.length > 0) {
+        if (rows1.length > 0 || rows2.length > 0) {
           log(`📃 Page load confirmed after ${checks} checks`);
           clearInterval(checkInterval);
           resolve();
@@ -1410,6 +1339,7 @@
     div.textContent = text;
     return div.innerHTML;
   }
+
   // Initialize
   createPanel();
 })();
