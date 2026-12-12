@@ -20,6 +20,7 @@ function app() {
     mode: "search", // Only search mode remains
     query: "",
     lastQuery: "",
+    similarityTarget: "", // Store the video_id we're searching similar to
     items: [],
     offset: 0, // Changed from cursor to offset
     exhausted: false,
@@ -228,10 +229,20 @@ function app() {
     // ── URL Sync ──
     hydrateFromURL() {
       const p = new URLSearchParams(location.search);
-      // Standard Search Mode
-      this.mode = "search";
-      this.query = p.get("q") || "";
-      this.lastQuery = this.query;
+      // Check if we're in similarity mode
+      const similarTo = p.get("similar_to");
+      if (similarTo) {
+        this.mode = "similarity";
+        this.similarityTarget = similarTo;
+        this.lastQuery = similarTo;
+        this.query = "";
+      } else {
+        // Standard Search Mode
+        this.mode = "search";
+        this.query = p.get("q") || "";
+        this.lastQuery = this.query;
+        this.similarityTarget = "";
+      }
       // Load common filters
       this.filters.code = p.get("code") || "";
       this.filters.from = p.get("from") || "";
@@ -246,7 +257,14 @@ function app() {
     },
     syncURL(push = false) {
       const p = new URLSearchParams();
-      if (this.lastQuery) p.set("q", this.lastQuery);
+
+      // Use either similar_to or q depending on mode
+      if (this.mode === "similarity" && this.similarityTarget) {
+        p.set("similar_to", this.similarityTarget);
+      } else if (this.lastQuery) {
+        p.set("q", this.lastQuery);
+      }
+
       if (this.filters.code) p.set("code", this.filters.code);
       if (this.filters.from) p.set("from", this.filters.from);
       if (this.filters.to) p.set("to", this.filters.to);
@@ -266,18 +284,20 @@ function app() {
       const q = this.query.trim();
       this.mode = "search";
       this.lastQuery = q;
+      this.similarityTarget = "";
       this.syncURL(true);
       this.refetch();
     },
-    searchSimilar(itemId) {
-      // Use the item ID for similarity search via dedicated endpoint
+    searchSimilar(videoId) {
+      // Use the video_id for similarity search via dedicated endpoint
       this.clearPreviews();
       this.mode = "similarity";
-      this.lastQuery = itemId;
+      this.similarityTarget = videoId;
+      this.lastQuery = videoId;
       this.query = ""; // Clear the search input
       this.syncURL(true);
       this.refetch();
-      this.toast("info", `Finding videos similar to this one...`);
+      this.toast("info", `Finding videos similar to ${videoId}...`);
     },
     setDiversity(level) {
       if (!(level in DIVERSITY_LEVELS)) return;
@@ -509,9 +529,9 @@ function app() {
     buildParams(reset) {
       // Check if we're in similarity search mode
       if (this.mode === "similarity") {
-        // Similarity search using point ID
+        // Similarity search using video_id
         const body = {
-          point_id: this.lastQuery,
+          video_id: this.similarityTarget,
           limit: PAGE_SIZE,
           include_codes:
             this._codeList().length > 0 ? this._codeList() : undefined,

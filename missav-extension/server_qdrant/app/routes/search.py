@@ -36,12 +36,12 @@ async def search_videos(
 async def search_by_similarity(
     request: SimilaritySearchRequest, client: QdrantClient = Depends(get_qdrant_client)
 ):
-    """Find similar items based on a point ID."""
+    """Find similar items based on a video_id (e.g., 'siro-001')."""
     service = QueryService(client)
     try:
         mmr_dict = request.mmr.dict() if request.mmr else None
-        results, next_offset = service.search_by_point_id(
-            point_id=request.point_id,
+        results, next_offset = service.search_by_video_id(
+            video_id=request.video_id,
             limit=request.limit,
             include_codes=request.include_codes,
             exclude_codes=request.exclude_codes,
@@ -52,5 +52,7 @@ async def search_by_similarity(
         return SearchResponse(
             results=results, next_offset=next_offset, total_results_in_page=len(results)
         )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

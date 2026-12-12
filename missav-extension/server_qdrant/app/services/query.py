@@ -18,6 +18,34 @@ class QueryService:
         self.sparse_vector_name = settings.SPARSE_VECTOR_NAME
         self.embedding_service = EmbeddingService()
 
+    def _get_point_id_by_video_id(self, video_id: str) -> Optional[str]:
+        """Retrieve the Qdrant point ID using the video_id from payload."""
+        try:
+            # Search for the point with matching video_id in payload
+            results = self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="video_id", match=models.MatchValue(value=video_id)
+                        )
+                    ]
+                ),
+                limit=1,
+                with_payload=False,
+                with_vectors=False,
+            )
+
+            if results and results[0]:
+                point = results[0][0] if isinstance(results[0], list) else results[0]
+                return str(point.id)
+            return None
+        except Exception as e:
+            console.print(
+                f"[red]Error fetching point ID for video_id {video_id}: {e}[/red]"
+            )
+            return None
+
     def search_videos(
         self,
         query: str,
@@ -97,9 +125,9 @@ class QueryService:
         )
         return self._process_results(results, limit, offset)
 
-    def search_by_point_id(
+    def search_by_video_id(
         self,
-        point_id: str,
+        video_id: str,
         limit: int = 10,
         include_codes: Optional[List[str]] = None,
         exclude_codes: Optional[List[str]] = None,
@@ -107,7 +135,13 @@ class QueryService:
         mmr_params: Optional[Dict] = None,
         offset: Optional[int] = None,
     ) -> Tuple[List[Dict], Optional[int]]:
-        """Search for similar items using a point ID as the query vector."""
+        """Search for similar items using a video_id (maps to point ID internally)."""
+        # First, get the actual Qdrant point ID from the video_id
+        point_id = self._get_point_id_by_video_id(video_id)
+
+        if not point_id:
+            raise ValueError(f"Video ID '{video_id}' not found in collection")
+
         search_filter = FilterBuilder.build(include_codes, exclude_codes)
         with_payload = True
         if payload_fields:

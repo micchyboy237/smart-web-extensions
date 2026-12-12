@@ -1,14 +1,19 @@
 from typing import List, Optional
+
 from pydantic import BaseModel
+
 
 class MmrParams(BaseModel):
     """Parameters for Maximal Marginal Relevance (MMR) reranking."""
+
     enabled: bool = False
     diversity: float = 0.5
     candidates_limit: int = 100
 
+
 class BaseSearchRequest(BaseModel):
     """Base request model for all search operations."""
+
     limit: int = 10
     include_codes: Optional[List[str]] = None
     exclude_codes: Optional[List[str]] = None
@@ -16,14 +21,19 @@ class BaseSearchRequest(BaseModel):
     mmr: Optional[MmrParams] = None
     offset: Optional[int] = None
 
+
 class SearchRequest(BaseSearchRequest):
     """Text-based search request."""
+
     query: str
     mode: str = "hybrid"
 
+
 class SimilaritySearchRequest(BaseSearchRequest):
-    """Point ID-based similarity search request."""
-    point_id: str
+    """Video ID-based similarity search request."""
+
+    video_id: str  # Format: "<code>-<episode>" e.g., "siro-001"
+
 
 class VideoResponse(BaseModel):
     id: str
@@ -35,9 +45,10 @@ class VideoResponse(BaseModel):
     release_date: Optional[str] = None
     thumbnail: Optional[str] = None
     url: Optional[str] = None
-    
+
     class Config:
         extra = "allow"
+
 
 class SearchResponse(BaseModel):
     results: List[VideoResponse]
