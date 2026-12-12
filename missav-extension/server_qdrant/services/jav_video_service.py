@@ -1,13 +1,11 @@
+# Jet_Apps/web-extensions/smart-web-extensions/missav-extension/server_qdrant/services/jav_video_service.py
 from typing import Dict, List, Optional
 
-import requests
 from config import settings
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
 from rich.console import Console
 
-# Mocking external dependencies for embedding if not available in this context
-# In a real scenario, you would import your actual embedding functions
 try:
     from jet.adapters.llama_cpp.chunking_utils import truncate_texts
     from jet.adapters.llama_cpp.config import (
@@ -37,7 +35,6 @@ class JavVideoService:
     def _embed_query(self, query: str) -> List[float]:
         """Embeds a query string using the configured model."""
         if not HAS_JET_LIBS:
-            # Fallback mock for demonstration if jet libs are missing
             import random
 
             return [random.uniform(-1, 1) for _ in range(settings.EMBED_DIMS)]
@@ -145,13 +142,8 @@ class JavVideoService:
         processed_results = []
         for point in results.points:
             payload = point.payload.copy() if point.payload else {}
-
-            # Map the Qdrant score to the 'score' field expected by the API schema
             payload["score"] = point.score
-
-            # Ensure 'id' is present as a string, as expected by the schema
             payload["id"] = str(point.id)
-
             processed_results.append(payload)
 
         return processed_results
@@ -175,94 +167,3 @@ class JavVideoService:
         )
 
         return [{"value": hit.value, "count": hit.count} for hit in response.hits]
-
-    def create_collection(self, recreate: bool = False):
-        if recreate:
-            if self.client.collection_exists(self.collection_name):
-                self.client.delete_collection(self.collection_name)
-                console.print(
-                    f"[yellow]Deleted existing collection '{self.collection_name}'[/yellow]"
-                )
-
-        if not self.client.collection_exists(self.collection_name):
-            console.print(
-                f"[blue]Creating collection '{self.collection_name}'...[/blue]"
-            )
-            self.client.create_collection(
-                collection_name=self.collection_name,
-                vectors_config={
-                    self.dense_vector_name: models.VectorParams(
-                        size=settings.EMBED_DIMS,
-                        distance=models.Distance.COSINE,
-                        memory=models.Memory.COLD,
-                    )
-                },
-                sparse_vectors_config={
-                    self.sparse_vector_name: models.SparseVectorParams()
-                },
-                shard_number=2,
-                optimizers_config=models.OptimizersConfigDiff(
-                    default_segment_number=6,
-                    max_segment_size=200000,
-                    indexing_threshold=10000,
-                ),
-                hnsw_config=models.HnswConfigDiff(
-                    m=16, ef_construct=100, memory=models.Memory.COLD
-                ),
-            )
-            self._create_payload_indexes()
-        else:
-            self._create_payload_indexes()
-
-    def _create_payload_indexes(self):
-        indexes_to_create = [
-            ("code", models.PayloadSchemaType.KEYWORD),
-            ("episode", models.PayloadSchemaType.KEYWORD),
-            ("video_id", models.PayloadSchemaType.KEYWORD),
-            ("genres", models.PayloadSchemaType.KEYWORD),
-            ("release_date", models.PayloadSchemaType.DATETIME),
-            ("video_count", models.PayloadSchemaType.INTEGER),
-        ]
-        for field_name, schema_type in indexes_to_create:
-            try:
-                self.client.create_payload_index(
-                    collection_name=self.collection_name,
-                    field_name=field_name,
-                    field_schema=schema_type,
-                )
-            except Exception as e:
-                if "already exists" not in str(e).lower():
-                    console.print(
-                        f"[yellow]Warning: Could not create index for {field_name}: {e}[/yellow]"
-                    )
-
-    def migrate_videos(self, codes: Optional[List[str]] = None):
-        if not codes:
-            # Fetch codes from endpoint as per original script
-            try:
-                url = "http://localhost:9001/facets/codes?completion_filter=all&min_count=20&min_complete=10"
-                response = requests.get(url)
-                response.raise_for_status()
-                data = response.json()
-                codes = [item["code"] for item in data.get("codes", [])]
-            except Exception as e:
-                raise Exception(f"Failed to fetch codes from endpoint: {e}")
-
-        if not codes:
-            return {"status": "no_codes_found"}
-
-        # Note: Full migration logic involves embedding generation which is heavy.
-        # For this API service, we assume the embedding logic is handled similarly to the script.
-        # We will implement a simplified version here that expects pre-embedded points or
-        # triggers the background job.
-
-        # To keep the API responsive, migration should ideally be a background task.
-        # Here we just trigger the creation/indexing logic.
-
-        self.create_collection(recreate=False)
-
-        # Placeholder for actual upsert logic which would involve generating points
-        # For now, we return success assuming the external script handles the heavy lifting
-        # or this method is expanded to include the generator logic from run_missav_qdrant_migration.py
-
-        return {"status": "migration_initiated", "codes_count": len(codes)}

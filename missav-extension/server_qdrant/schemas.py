@@ -20,11 +20,6 @@ class FacetRequest(BaseModel):
     exclude_codes: Optional[List[str]] = None
 
 
-class MigrationRequest(BaseModel):
-    recreate: bool = False
-    codes: Optional[List[str]] = None  # If empty, fetches from endpoint as per script
-
-
 class VideoResponse(BaseModel):
     id: str
     score: float = 0.0

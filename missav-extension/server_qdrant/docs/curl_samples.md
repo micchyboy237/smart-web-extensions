@@ -121,50 +121,6 @@ curl -X 'POST' \
   }'
 ```
 
----
-
-### 3. Admin & Migration Endpoints
-
-**Create Collection**
-Initializes the `jav_videos` collection with the correct vector and payload indexes.
-
-```bash
-curl -X 'POST' \
-  'http://localhost:8000/admin/create-collection?recreate=false'
-```
-
-**Recreate Collection**
-Deletes the existing collection and creates a fresh one (use with caution).
-
-```bash
-curl -X 'POST' \
-  'http://localhost:8000/admin/create-collection?recreate=true'
-```
-
-**Trigger Migration**
-Starts the background migration process. It will fetch codes from the endpoint defined in the service (defaulting to `http://localhost:9001/facets/codes...`) and begin indexing.
-
-```bash
-curl -X 'POST' \
-  'http://localhost:8000/admin/migrate' \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "recreate": false
-  }'
-```
-
-**Trigger Migration with Specific Codes**
-If you want to migrate only specific codes instead of fetching from the endpoint.
-
-```bash
-curl -X 'POST' \
-  'http://localhost:8000/admin/migrate' \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "codes": ["siro-001", "heyzo-1234"]
-  }'
-```
-
 ### Notes:
 
 - **Base URL**: Assumes the server is running on `http://localhost:8000`. Change this if your host/port differs.

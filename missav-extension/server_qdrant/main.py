@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from routes import admin, facets, search
+from routes import facets, search
 
 app = FastAPI(
     title="MissAV Qdrant API", description="API for JAV Videos Qdrant Collection"
@@ -8,7 +8,6 @@ app = FastAPI(
 # Include routers
 app.include_router(search.router)
 app.include_router(facets.router)
-app.include_router(admin.router)
 
 
 @app.get("/")
