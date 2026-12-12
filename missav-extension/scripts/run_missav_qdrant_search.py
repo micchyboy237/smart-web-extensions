@@ -19,7 +19,7 @@ try:
 except ImportError:
     raise ImportError("Please install required packages: pip install qdrant-client")
 
-from jet.adapters.llama_cpp.config import EMBED_MODEL
+from jet.adapters.llama_cpp.config import EMBED_MODEL, EMBED_QUERY_PREFIX
 from jet.adapters.llama_cpp.embed_utils import embed as jet_embed
 from jet.db.qdrant.config import QDRANT_URL
 
@@ -43,6 +43,10 @@ class JAVSearchEngine:
 
     def _embed_query(self, query: str) -> List[float]:
         """Embed a single query string."""
+        # Apply Query Prefix for better semantic separation
+        if EMBED_QUERY_PREFIX:
+            query = f"{EMBED_QUERY_PREFIX}{query}"
+
         return jet_embed(text=query, model=EMBED_MODEL, return_format="list")[0]
 
     def search_hybrid(self, query: str, limit: int = 10) -> List[Dict]:
