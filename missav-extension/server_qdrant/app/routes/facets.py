@@ -1,8 +1,8 @@
-from db import get_qdrant_client
+from app.db import get_qdrant_client
+from app.models.facets import FacetRequest, FacetResponse
+from app.services.query import QueryService
 from fastapi import APIRouter, Depends, HTTPException
 from qdrant_client import QdrantClient
-from schemas import FacetRequest, FacetResponse
-from services.jav_video_service import JavVideoService
 
 router = APIRouter(prefix="/facets", tags=["Facets"])
 
@@ -11,7 +11,7 @@ router = APIRouter(prefix="/facets", tags=["Facets"])
 async def get_facets(
     request: FacetRequest, client: QdrantClient = Depends(get_qdrant_client)
 ):
-    service = JavVideoService(client)
+    service = QueryService(client)
     try:
         hits = service.get_facets(
             key=request.key,

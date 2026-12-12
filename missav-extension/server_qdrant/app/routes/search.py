@@ -1,9 +1,8 @@
-# Jet_Apps/web-extensions/smart-web-extensions/missav-extension/server_qdrant/routes/search.py
-from db import get_qdrant_client
+from app.db import get_qdrant_client
+from app.models.search import SearchRequest, SearchResponse
+from app.services.query import QueryService
 from fastapi import APIRouter, Depends, HTTPException
 from qdrant_client import QdrantClient
-from schemas import SearchRequest, SearchResponse
-from services.jav_video_service import JavVideoService
 
 router = APIRouter(prefix="/search", tags=["Search"])
 
@@ -12,7 +11,7 @@ router = APIRouter(prefix="/search", tags=["Search"])
 async def search_videos(
     request: SearchRequest, client: QdrantClient = Depends(get_qdrant_client)
 ):
-    service = JavVideoService(client)
+    service = QueryService(client)
     try:
         mmr_dict = request.mmr.dict() if request.mmr else None
         results, next_offset = service.search_videos(

@@ -1,4 +1,4 @@
-from typing import Any, List, Optional
+from typing import List, Optional
 
 from pydantic import BaseModel
 
@@ -19,15 +19,7 @@ class SearchRequest(BaseModel):
     exclude_codes: Optional[List[str]] = None
     payload_fields: Optional[List[str]] = None
     mmr: Optional[MmrParams] = None
-    offset: Optional[int] = None  # Integer offset for pagination
-
-
-class FacetRequest(BaseModel):
-    key: str
-    limit: int = 10
-    exact: bool = False
-    include_codes: Optional[List[str]] = None
-    exclude_codes: Optional[List[str]] = None
+    offset: Optional[int] = None
 
 
 class VideoResponse(BaseModel):
@@ -45,17 +37,7 @@ class VideoResponse(BaseModel):
         extra = "allow"
 
 
-class FacetHit(BaseModel):
-    value: Any
-    count: int
-
-
-class FacetResponse(BaseModel):
-    key: str
-    hits: List[FacetHit]
-
-
 class SearchResponse(BaseModel):
     results: List[VideoResponse]
-    next_offset: Optional[int] = None  # Integer offset for the next page
+    next_offset: Optional[int] = None
     total_results_in_page: int
