@@ -564,6 +564,8 @@ function app() {
             "release_date",
             "thumbnail",
             "url",
+            "url_uncnsrd",
+            "url_engsub",
             "video_id",
             "preview",
           ],
@@ -571,7 +573,6 @@ function app() {
         if (!reset && this.offset) {
           body.offset = this.offset;
         }
-
         // ✅ Apply Diversity (MMR) to Similarity Search
         const divLevel = DIVERSITY_LEVELS[this.diversity] ?? 0;
         if (divLevel > 0) {
@@ -581,7 +582,6 @@ function app() {
             candidates_limit: 100,
           };
         }
-
         return {
           kind: "similarity",
           path: `/search/similarity`,
@@ -589,7 +589,6 @@ function app() {
           body: body,
         };
       }
-
       // Standard Search Logic
       const body = {
         query: this.lastQuery || "",
@@ -605,6 +604,8 @@ function app() {
           "release_date",
           "thumbnail",
           "url",
+          "url_uncnsrd",
+          "url_engsub",
           "video_id",
           "preview",
         ],
@@ -612,7 +613,6 @@ function app() {
       if (!reset && this.offset) {
         body.offset = this.offset;
       }
-
       // ✅ Apply Diversity (MMR) to Standard Search
       const divLevel = DIVERSITY_LEVELS[this.diversity] ?? 0;
       if (divLevel > 0) {
@@ -622,7 +622,6 @@ function app() {
           candidates_limit: 100,
         };
       }
-
       return {
         kind: "grouped",
         path: `/search/`,

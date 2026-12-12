@@ -90,7 +90,6 @@
               >/</kbd
             >
           </div>
-
           <!-- Search Mode Selector (Only visible in standard search mode) -->
           <div
             x-show="mode !== 'similarity'"
@@ -107,7 +106,6 @@
               <option value="sparse">Keyword</option>
             </select>
           </div>
-
           <button
             type="submit"
             class="hidden items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2.5 text-sm font-semibold text-ink-950 shadow-glow transition hover:bg-accent-400 active:scale-[.98] sm:flex"
@@ -515,22 +513,45 @@
           <div>
             <div
               x-show="items.length === 0 && loading"
-              class="grid gap-4"
+              class="grid gap-5"
               style="
-                grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+                grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
               "
             >
               <template x-for="i in 10" :key="i">
                 <div
-                  class="overflow-hidden rounded-2xl border border-white/5 bg-ink-900"
+                  class="flex flex-col overflow-hidden rounded-2xl border border-white/5 bg-ink-900"
                 >
-                  <div class="aspect-[300/170] skeleton"></div>
-                  <div class="space-y-2 p-3">
-                    <div class="h-3 w-4/5 skeleton rounded"></div>
-                    <div class="h-2.5 w-2/5 skeleton rounded"></div>
-                    <div class="flex gap-1 pt-1">
-                      <div class="h-4 w-12 skeleton rounded"></div>
-                      <div class="h-4 w-14 skeleton rounded"></div>
+                  <!-- Skeleton Thumbnail -->
+                  <div class="relative aspect-[300/170] bg-ink-800">
+                    <div class="absolute inset-0 skeleton"></div>
+                    <!-- Skeleton Action Buttons Placeholder -->
+                    <div class="absolute right-2 top-2 flex flex-col gap-2">
+                      <div class="h-8 w-8 rounded-full skeleton"></div>
+                      <div class="h-8 w-8 rounded-full skeleton"></div>
+                      <div class="h-8 w-8 rounded-full skeleton"></div>
+                    </div>
+                    <!-- Skeleton Badges -->
+                    <div class="absolute left-2 top-2 flex gap-2">
+                      <div class="h-5 w-12 rounded-full skeleton"></div>
+                      <div class="h-5 w-10 rounded-full skeleton"></div>
+                    </div>
+                  </div>
+
+                  <!-- Skeleton Content -->
+                  <div class="flex flex-1 flex-col p-4">
+                    <div class="h-4 w-full skeleton rounded mb-1"></div>
+                    <div class="h-4 w-3/4 skeleton rounded mb-4"></div>
+
+                    <div class="flex items-center gap-2 mb-3">
+                      <div class="h-5 w-16 rounded skeleton"></div>
+                      <div class="h-4 w-12 rounded skeleton"></div>
+                    </div>
+
+                    <div class="flex gap-1.5">
+                      <div class="h-5 w-14 rounded-md skeleton"></div>
+                      <div class="h-5 w-16 rounded-md skeleton"></div>
+                      <div class="h-5 w-12 rounded-md skeleton"></div>
                     </div>
                   </div>
                 </div>
@@ -538,27 +559,29 @@
             </div>
             <div
               x-show="items.length > 0"
-              class="grid gap-4"
+              class="grid gap-5"
               style="
-                grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+                grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
               "
             >
               <template x-for="(v, idx) in items" :key="v.id + '-' + idx">
                 <article
-                  class="card-enter group relative overflow-hidden rounded-2xl border border-white/5 bg-ink-900 transition-all duration-200 hover:-translate-y-1 hover:border-accent-500/40 hover:shadow-glow"
+                  class="card-enter group relative flex flex-col overflow-hidden rounded-2xl border border-white/5 bg-ink-900 transition-all duration-300 hover:-translate-y-1 hover:border-accent-500/30 hover:shadow-glow"
                   :style="`animation-delay:${Math.min(idx, 10) * 25}ms`"
                 >
+                  <!-- Thumbnail Container -->
                   <div
                     class="relative aspect-[300/170] overflow-hidden bg-ink-800"
                     @mouseenter="setPreview(v.id ? `home-0-${v.id}` : null)"
                     @mouseleave="setPreview()"
                     @click="v.id ? clickPreview(`home-0-${v.id}`) : null"
                   >
+                    <!-- Video Preview -->
                     <video
                       :src="v.preview"
                       :id="`preview-home-0-${v.id}`"
                       :class="{ hidden: !isPreviewActive(`home-0-${v.id}`) }"
-                      class="preview absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-110"
+                      class="preview absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-105"
                       loop
                       muted
                       playsinline
@@ -566,99 +589,142 @@
                       @error="previewError(`home-0-${v.id}`)"
                       @loadeddata="isPreviewActive(`home-0-${v.id}`) && playPreview(`home-0-${v.id}`)"
                     ></video>
+
+                    <!-- Static Image -->
                     <img
                       :src="v.thumbnail"
                       :alt="v.title"
                       :class="{ hidden: isPreviewActive(`home-0-${v.id}`) }"
                       loading="lazy"
                       decoding="async"
-                      class="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-110"
+                      class="absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-105"
                       @error="$el.style.opacity = .2"
                     />
+
+                    <!-- Subtle Gradient Overlay for Text Readability (if needed later) -->
                     <div
-                      class="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink-950/90 via-ink-950/10 to-transparent"
+                      class="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink-950/60 via-transparent to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100"
                     ></div>
-                    <div
-                      x-show="v.similarity != null"
-                      class="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-ink-950/80 px-2 py-0.5 text-[10px] font-bold text-accent-300 backdrop-blur"
-                    >
-                      <i data-lucide="target" class="h-3 w-3"></i>
-                      <span
-                        x-text="(v.similarity * 100).toFixed(0) + '%'"
-                      ></span>
-                    </div>
-                    <div
-                      x-show="v.release_date"
-                      class="absolute right-2 top-2 rounded-full bg-ink-950/80 px-2 py-0.5 text-[10px] font-bold text-slate-300 backdrop-blur"
-                      x-text="v.release_date?.slice(0,4)"
-                    ></div>
-                    <div
-                      class="pointer-events-none absolute inset-0 opacity-0 transition group-hover:opacity-100"
-                    >
+
+                    <!-- Badges -->
+                    <div class="absolute left-2 top-2 flex gap-2">
                       <div
-                        class="pointer-events-auto absolute inset-x-0 bottom-0 flex items-center justify-end gap-1.5 bg-gradient-to-t from-ink-950/90 via-ink-950/40 to-transparent p-2"
+                        x-show="v.similarity != null"
+                        class="flex items-center gap-1 rounded-full bg-ink-950/80 px-2 py-0.5 text-[10px] font-bold text-accent-300 backdrop-blur-md ring-1 ring-white/10"
                       >
-                        <button
-                          @click.stop="openDetail(v.video_id)"
-                          class="flex items-center gap-1 rounded-full bg-accent-500/90 px-2.5 py-1 text-[11px] font-bold text-ink-950 shadow transition hover:bg-accent-400"
-                        >
-                          <i data-lucide="play" class="h-3 w-3"></i> Preview
-                        </button>
-
-                        <a
-                          :href="`?similar_to=${v.video_id.toLowerCase()}`"
-                          @click.prevent="searchSimilar(v.video_id)"
-                          class="grid h-7 w-7 place-items-center rounded-full bg-violet-500/80 text-white ring-1 ring-violet-400/50 transition hover:bg-violet-500 hover:ring-violet-400"
-                          title="Find similar videos"
-                        >
-                          <i data-lucide="sparkles" class="h-3.5 w-3.5"></i>
-                        </a>
-
-                        <a
-                          :href="v.url"
-                          target="_blank"
-                          rel="noopener"
-                          @click.stop
-                          class="grid h-7 w-7 place-items-center rounded-full bg-white/15 text-white ring-1 ring-white/25 transition hover:bg-white/25"
-                          title="Open Source"
-                        >
-                          <i
-                            data-lucide="external-link"
-                            class="h-3.5 w-3.5"
-                          ></i>
-                        </a>
+                        <i data-lucide="target" class="h-3 w-3"></i>
+                        <span
+                          x-text="(v.similarity * 100).toFixed(0) + '%'"
+                        ></span>
                       </div>
+                      <div
+                        x-show="v.release_date"
+                        class="rounded-full bg-ink-950/80 px-2 py-0.5 text-[10px] font-bold text-slate-300 backdrop-blur-md ring-1 ring-white/10"
+                        x-text="v.release_date?.slice(0,4)"
+                      ></div>
+                    </div>
+
+                    <!-- Floating Action Toolbar (Right Side) -->
+                    <div
+                      class="pointer-events-auto absolute right-2 top-2 flex flex-col gap-2 opacity-0 transition-all duration-300 group-hover:opacity-100 group-hover:translate-x-0 translate-x-2"
+                    >
+                      <!-- Preview Toggle -->
+                      <button
+                        @click.stop="openDetail(v.video_id)"
+                        class="grid h-8 w-8 place-items-center rounded-full bg-ink-950/80 text-white ring-1 ring-white/20 backdrop-blur-md transition hover:bg-accent-500 hover:text-ink-950 hover:ring-accent-400"
+                        title="Play Preview"
+                      >
+                        <i
+                          data-lucide="play"
+                          class="h-3.5 w-3.5 fill-current"
+                        ></i>
+                      </button>
+
+                      <!-- Find Similar -->
+                      <a
+                        :href="`?similar_to=${v.video_id.toLowerCase()}`"
+                        @click.prevent="searchSimilar(v.video_id)"
+                        class="grid h-8 w-8 place-items-center rounded-full bg-ink-950/80 text-white ring-1 ring-white/20 backdrop-blur-md transition hover:bg-violet-500 hover:text-white hover:ring-violet-400"
+                        title="Find similar videos"
+                      >
+                        <i data-lucide="sparkles" class="h-3.5 w-3.5"></i>
+                      </a>
+
+                      <!-- Uncensored URL (if available) -->
+                      <a
+                        x-show="v.url_uncnsrd"
+                        :href="v.url_uncnsrd"
+                        target="_blank"
+                        rel="noopener"
+                        @click.stop
+                        class="grid h-8 w-8 place-items-center rounded-full bg-ink-950/80 text-emerald-400 ring-1 ring-white/20 backdrop-blur-md transition hover:bg-emerald-500 hover:text-white hover:ring-emerald-400"
+                        title="Open Uncensored Source"
+                      >
+                        <i data-lucide="shield" class="h-3.5 w-3.5"></i>
+                      </a>
+
+                      <!-- English Subtitles URL (if available) -->
+                      <a
+                        x-show="v.url_engsub"
+                        :href="v.url_engsub"
+                        target="_blank"
+                        rel="noopener"
+                        @click.stop
+                        class="grid h-8 w-8 place-items-center rounded-full bg-ink-950/80 text-amber-400 ring-1 ring-white/20 backdrop-blur-md transition hover:bg-amber-500 hover:text-white hover:ring-amber-400"
+                        title="Open English Subtitles Source"
+                      >
+                        <i data-lucide="captions" class="h-3.5 w-3.5"></i>
+                      </a>
+
+                      <!-- Main Source URL -->
+                      <a
+                        :href="v.url"
+                        target="_blank"
+                        rel="noopener"
+                        @click.stop
+                        class="grid h-8 w-8 place-items-center rounded-full bg-ink-950/80 text-white ring-1 ring-white/20 backdrop-blur-md transition hover:bg-white/20 hover:ring-white/40"
+                        title="Open Original Source"
+                      >
+                        <i data-lucide="external-link" class="h-3.5 w-3.5"></i>
+                      </a>
                     </div>
                   </div>
-                  <div class="p-3">
+
+                  <!-- Content Area -->
+                  <div class="flex flex-1 flex-col p-4">
                     <h3
                       @click="openDetail(v.video_id)"
-                      class="line-clamp-2 min-h-[2.4em] cursor-pointer text-[13px] font-semibold leading-snug text-slate-100 transition group-hover:text-accent-300"
+                      class="line-clamp-2 min-h-[2.6em] cursor-pointer text-[14px] font-bold leading-snug text-slate-100 transition group-hover:text-accent-300"
                       x-text="v.title || '(untitled)'"
                     ></h3>
-                    <div
-                      class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500"
-                    >
-                      <span
-                        class="rounded bg-ink-700 px-1.5 py-0.5 font-mono text-[10px] text-accent-300"
-                        x-text="v.code"
-                      ></span>
-                      <span x-text="v.episode"></span>
+
+                    <div class="mt-3 flex items-center justify-between">
+                      <div class="flex items-center gap-2">
+                        <span
+                          class="rounded bg-ink-700 px-2 py-0.5 font-mono text-[11px] font-medium text-accent-300 ring-1 ring-accent-500/20"
+                          x-text="v.code"
+                        ></span>
+                        <span
+                          class="text-[11px] text-slate-500"
+                          x-text="v.episode"
+                        ></span>
+                      </div>
                     </div>
-                    <div class="mt-2 flex flex-wrap gap-1">
+
+                    <div class="mt-3 flex flex-wrap gap-1.5">
                       <template
-                        x-for="g in (v.genres ?? []).slice(0, 2)"
+                        x-for="g in (v.genres ?? []).slice(0, 3)"
                         :key="g"
                       >
                         <span
-                          class="rounded-full bg-ink-800 px-2 py-0.5 text-[10px] text-slate-500"
+                          class="rounded-md bg-ink-800 px-2 py-0.5 text-[10px] font-medium text-slate-400 ring-1 ring-white/5"
                           x-text="g"
                         ></span>
                       </template>
                       <span
-                        x-show="(v.genres?.length ?? 0) > 2"
-                        class="rounded-full bg-ink-800 px-2 py-0.5 text-[10px] text-slate-500"
-                        x-text="`+${(v.genres?.length ?? 0) - 2}`"
+                        x-show="(v.genres?.length ?? 0) > 3"
+                        class="rounded-md bg-ink-800 px-2 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-white/5"
+                        x-text="`+${(v.genres?.length ?? 0) - 3}`"
                       ></span>
                     </div>
                   </div>
