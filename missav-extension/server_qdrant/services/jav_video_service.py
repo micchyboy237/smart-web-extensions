@@ -145,8 +145,13 @@ class JavVideoService:
         processed_results = []
         for point in results.points:
             payload = point.payload.copy() if point.payload else {}
-            payload["_score"] = point.score
-            payload["_id"] = str(point.id)
+
+            # Map the Qdrant score to the 'score' field expected by the API schema
+            payload["score"] = point.score
+
+            # Ensure 'id' is present as a string, as expected by the schema
+            payload["id"] = str(point.id)
+
             processed_results.append(payload)
 
         return processed_results

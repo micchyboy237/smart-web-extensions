@@ -27,7 +27,7 @@ class MigrationRequest(BaseModel):
 
 class VideoResponse(BaseModel):
     id: str
-    score: float
+    score: float = 0.0
     code: Optional[str] = None
     episode: Optional[str] = None
     title: Optional[str] = None
