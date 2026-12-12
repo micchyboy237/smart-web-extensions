@@ -1,31 +1,30 @@
 """
-Qdrant Configuration and Search Engine for JAV Video Metadata.
-
-This module demonstrates how to index, store, and search JAV video metadata
-using Qdrant's hybrid search capabilities (Dense + Sparse vectors) and
-payload filtering, integrated with custom llama.cpp adapters.
+Qdrant Migration Script for JAV Video Metadata.
+Fetches codes from an endpoint, retrieves videos per code, and indexes them into Qdrant.
 """
 
+import argparse
 import uuid
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional
 
-# Third-party imports
+import requests
+from rich.console import Console
+from rich.progress import Progress, SpinnerColumn, TextColumn
+
 try:
     from qdrant_client import QdrantClient
     from qdrant_client.http import models
 except ImportError:
     raise ImportError("Please install required packages: pip install qdrant-client")
 
-# Local imports from jet project
+from db_postgres_helpers import get_videos_by_code
 from jet.adapters.llama_cpp.chunking_utils import truncate_texts
 from jet.adapters.llama_cpp.config import EMBED_DIMS, EMBED_MODEL
 from jet.adapters.llama_cpp.embed_utils import embed as jet_embed
 from jet.db.qdrant.config import QDRANT_URL
 
-# ---------------------------------------------------------------------------
-# Data Model
-# ---------------------------------------------------------------------------
+console = Console()
 
 
 @dataclass
@@ -44,7 +43,7 @@ class JavVideo:
     thumbnail: Optional[str] = None
     preview: Optional[str] = None
     details: Optional[str] = None
-    release_date: Optional[str] = None  # ISO 8601 string
+    release_date: Optional[str] = None
     genres: Optional[List[str]] = None
     url: Optional[str] = None
     url_uncnsrd: Optional[str] = None
@@ -54,11 +53,6 @@ class JavVideo:
         return asdict(self)
 
 
-# ---------------------------------------------------------------------------
-# Embedding Service (Custom llama.cpp Integration)
-# ---------------------------------------------------------------------------
-
-
 class EmbeddingService:
     """Handles generation of dense vectors using jet adapters."""
 
@@ -66,14 +60,9 @@ class EmbeddingService:
         """Generate dense vectors for a batch of texts using jet_embed."""
         if not texts:
             return []
-        # jet_embed handles batching, threading, and progress bars internally
         return jet_embed(
-            text=texts, model=EMBED_MODEL, return_format="list", show_progress=True
+            text=texts, model=EMBED_MODEL, return_format="list", show_progress=False
         )
-
-    def embed_dense_single(self, text: str) -> List[float]:
-        """Generate a dense vector for a single text."""
-        return jet_embed(text=text, model=EMBED_MODEL, return_format="list")
 
     def get_search_text(self, video: JavVideo) -> str:
         """Combine relevant fields for embedding."""
@@ -85,19 +74,12 @@ class EmbeddingService:
         return " ".join(parts)
 
 
-# ---------------------------------------------------------------------------
-# Qdrant Manager
-# ---------------------------------------------------------------------------
-
-
 class JAVVideoStore:
-    """Manages Qdrant collection creation, indexing, and searching."""
+    """Manages Qdrant collection creation and indexing."""
 
     COLLECTION_NAME = "jav_videos"
     DENSE_VECTOR_NAME = "semantic"
     SPARSE_VECTOR_NAME = "keyword_sparse"
-
-    # Use dimension from your config
     DENSE_DIM = EMBED_DIMS
 
     def __init__(self, url: str = QDRANT_URL, api_key: Optional[str] = None):
@@ -109,11 +91,14 @@ class JAVVideoStore:
         if recreate:
             if self.client.collection_exists(self.COLLECTION_NAME):
                 self.client.delete_collection(self.COLLECTION_NAME)
-                print(f"Deleted existing collection '{self.COLLECTION_NAME}'")
+                console.print(
+                    f"[yellow]Deleted existing collection '{self.COLLECTION_NAME}'[/yellow]"
+                )
 
         if not self.client.collection_exists(self.COLLECTION_NAME):
-            print(f"Creating collection '{self.COLLECTION_NAME}'...")
-
+            console.print(
+                f"[blue]Creating collection '{self.COLLECTION_NAME}'...[/blue]"
+            )
             self.client.create_collection(
                 collection_name=self.COLLECTION_NAME,
                 vectors_config={
@@ -126,11 +111,12 @@ class JAVVideoStore:
                     self.SPARSE_VECTOR_NAME: models.SparseVectorParams(),
                 },
             )
-            print("Collection created.")
-
+            console.print("[green]Collection created.[/green]")
             self._create_payload_indexes()
         else:
-            print(f"Collection '{self.COLLECTION_NAME}' already exists.")
+            console.print(
+                f"[dim]Collection '{self.COLLECTION_NAME}' already exists.[/dim]"
+            )
             self._create_payload_indexes()
 
     def _create_payload_indexes(self):
@@ -143,7 +129,6 @@ class JAVVideoStore:
             ("release_date", models.PayloadSchemaType.DATETIME),
             ("video_count", models.PayloadSchemaType.INTEGER),
         ]
-
         for field_name, schema_type in indexes_to_create:
             try:
                 self.client.create_payload_index(
@@ -153,23 +138,19 @@ class JAVVideoStore:
                 )
             except Exception as e:
                 if "already exists" not in str(e).lower():
-                    print(f"Warning: Could not create index for {field_name}: {e}")
-
-        print("Payload indexes configured.")
+                    console.print(
+                        f"[yellow]Warning: Could not create index for {field_name}: {e}[/yellow]"
+                    )
+        console.print("[dim]Payload indexes configured.[/dim]")
 
     def upsert_batch(self, videos: List[JavVideo], batch_size: int = 20):
         """Insert or update a batch of videos using optimized jet_embed batching."""
         if not videos:
             return
 
-        print(f"Preparing to upsert {len(videos)} videos...")
-
-        # 1. Prepare all search texts
         raw_search_texts = [self.embedding_service.get_search_text(v) for v in videos]
 
-        # 2. Truncate texts to avoid server errors (max_tokens=150)
-        # Using EMBED_MODEL ensures the tokenizer matches the embedding model
-        print("Truncating texts to 150 tokens...")
+        # Truncate texts to fit model context
         search_texts = truncate_texts(
             texts=raw_search_texts,
             model=EMBED_MODEL,
@@ -178,22 +159,17 @@ class JAVVideoStore:
             show_progress=False,
         )
 
-        # 3. Generate ALL dense embeddings in one go
+        # Generate dense vectors
         dense_vectors = self.embedding_service.embed_dense_batch(search_texts)
 
-        # 4. Construct Points
         points = []
         for i, video in enumerate(videos):
-            # FIX: Use a UUID for the Point ID instead of the string video_id
-            # You can also use hash(uuid.UUID(video.video_id)) if you want deterministic IDs
             point_id = str(uuid.uuid4())
-
             points.append(
                 models.PointStruct(
                     id=point_id,
                     vector={
                         self.DENSE_VECTOR_NAME: dense_vectors[i],
-                        # Use models.Document to let Qdrant handle sparse/BM25 generation
                         self.SPARSE_VECTOR_NAME: models.Document(
                             text=search_texts[i], model="Qdrant/bm25"
                         ),
@@ -202,153 +178,83 @@ class JAVVideoStore:
                 )
             )
 
-            # Upsert in chunks to manage memory/network load
             if len(points) >= batch_size:
                 self.client.upsert(
                     collection_name=self.COLLECTION_NAME, points=points, wait=True
                 )
-                print(f"Upserted batch of {len(points)} videos.")
                 points = []
 
         if points:
             self.client.upsert(
                 collection_name=self.COLLECTION_NAME, points=points, wait=True
             )
-            print(f"Upserted final batch of {len(points)} videos.")
-
-    # -----------------------------------------------------------------------
-    # Search Methods
-    # -----------------------------------------------------------------------
-
-    def search_hybrid(self, query: str, limit: int = 10) -> List[Dict]:
-        """
-        Perform hybrid search combining semantic (dense) and keyword (sparse) results.
-        """
-        # 1. Embed query using jet adapter for dense part
-        dense_query = self.embedding_service.embed_dense_single(query)
-
-        # 2. Execute Hybrid Query
-        results = self.client.query_points(
-            collection_name=self.COLLECTION_NAME,
-            prefetch=[
-                models.Prefetch(
-                    query=dense_query,
-                    using=self.DENSE_VECTOR_NAME,
-                    limit=limit * 2,
-                ),
-                models.Prefetch(
-                    # Use models.Document for sparse/BM25
-                    query=models.Document(text=query, model="Qdrant/bm25"),
-                    using=self.SPARSE_VECTOR_NAME,
-                    limit=limit * 2,
-                ),
-            ],
-            query=models.FusionQuery(fusion=models.Fusion.RRF),
-            limit=limit,
-            with_payload=True,
-        )
-
-        return [point.payload for point in results.points]
-
-    def search_by_code(self, code: str, limit: int = 10) -> List[Dict]:
-        """Search for videos by exact studio/series code."""
-        results = self.client.query_points(
-            collection_name=self.COLLECTION_NAME,
-            query_filter=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="code", match=models.MatchValue(value=code.lower())
-                    )
-                ]
-            ),
-            limit=limit,
-            with_payload=True,
-        )
-        return [point.payload for point in results.points]
-
-    def search_by_genre(self, genres: List[str], limit: int = 10) -> List[Dict]:
-        """Search for videos containing specific genres."""
-        results = self.client.query_points(
-            collection_name=self.COLLECTION_NAME,
-            query_filter=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="genres", match=models.MatchAny(any=genres)
-                    )
-                ]
-            ),
-            limit=limit,
-            with_payload=True,
-        )
-        return [point.payload for point in results.points]
-
-    def search_recent(self, days: int = 30, limit: int = 10) -> List[Dict]:
-        """Search for videos released in the last N days."""
-        from datetime import datetime, timedelta
-
-        cutoff_date = (datetime.utcnow() - timedelta(days=days)).isoformat() + "Z"
-
-        results = self.client.query_points(
-            collection_name=self.COLLECTION_NAME,
-            query_filter=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="release_date", range=models.Range(gte=cutoff_date)
-                    )
-                ]
-            ),
-            limit=limit,
-            with_payload=True,
-        )
-        return [point.payload for point in results.points]
 
 
-# ---------------------------------------------------------------------------
-# Main Execution Example
-# ---------------------------------------------------------------------------
+def fetch_codes_from_endpoint() -> List[str]:
+    """Fetch codes from the local facets endpoint."""
+    url = "http://localhost:9001/facets/codes?completion_filter=all&min_count=20&min_complete=10"
+    try:
+        response = requests.get(url)
+        response.raise_for_status()
+        data = response.json()
+        codes = [item["code"] for item in data.get("codes", [])]
+        console.print(f"[green]Fetched {len(codes)} codes from endpoint.[/green]")
+        return codes
+    except Exception as e:
+        console.print(f"[bold red]Failed to fetch codes from {url}[/bold red]")
+        console.print(f"Error: {e}")
+        raise
 
 
-def main(videos: List[JavVideo], recreate: bool = False):
-    """Example usage of the JAVVideoStore."""
-
-    # Initialize store
+def main(recreate: bool = False):
+    """Main migration logic."""
     store = JAVVideoStore()
-
-    # Create collection and indexes
     store.create_collection(recreate=recreate)
 
-    # Upsert data
-    print("\n--- Upserting Data ---")
-    store.upsert_batch(videos)
+    # 1. Get all codes
+    codes = fetch_codes_from_endpoint()
 
-    # Perform searches
-    print("\n--- Hybrid Search 1: 'wife cuckold' ---")
-    results = store.search_hybrid("wife cuckold")
-    for r in results:
-        print(f"- {r['video_id']}: {r['title']}")
+    if not codes:
+        console.print("[yellow]No codes found to process.[/yellow]")
+        return
 
-    print("\n--- Hybrid Search 2: 'mother son' ---")
-    results = store.search_hybrid("mother son")
-    for r in results:
-        print(f"- {r['video_id']}: {r['title']}")
+    console.print(f"[bold]Starting migration for {len(codes)} codes...[/bold]")
 
-    # print("\n--- Search by Code: 'ssis' ---")
-    # results = store.search_by_code("ssis")
-    # for r in results:
-    #     print(f"- {r['video_id']}: {r['title']}")
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        transient=True,
+    ) as progress:
+        task = progress.add_task("[cyan]Processing codes...", total=len(codes))
 
-    # print("\n--- Search by Genre: ['Drama'] ---")
-    # results = store.search_by_genre(["Drama"])
-    # for r in results:
-    #     print(f"- {r['video_id']}: {r['title']}")
+        for code in codes:
+            progress.update(task, description=f"Processing code: {code}")
+
+            try:
+                # 2. Fetch videos for THIS specific code only
+                # Note: get_videos_by_code handles both str and list, but we pass str here
+                db_rows = get_videos_by_code(code=code, complete_only=False)
+
+                if db_rows:
+                    videos = [JavVideo(**row) for row in db_rows]
+                    # 3. Upsert videos for this code
+                    store.upsert_batch(videos)
+
+            except Exception as e:
+                console.print(f"[red]Error processing code {code}: {e}[/red]")
+
+            progress.advance(task)
+
+    console.print("[bold green]Migration completed successfully.[/bold green]")
 
 
 if __name__ == "__main__":
-    from db_postgres_helpers import get_videos_by_code
+    parser = argparse.ArgumentParser(description="Migrate MissAV videos to Qdrant")
+    parser.add_argument(
+        "--recreate",
+        action="store_true",
+        help="Delete and recreate the Qdrant collection before migrating",
+    )
+    args = parser.parse_args()
 
-    code = "scpx"
-    recreate = False
-
-    videos = [JavVideo(**v) for v in get_videos_by_code(code)]
-
-    main(videos, recreate=recreate)
+    main(recreate=args.recreate)
