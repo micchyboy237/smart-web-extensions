@@ -61,7 +61,7 @@ class EmbeddingService:
         if not texts:
             return []
         return jet_embed(
-            text=texts, model=EMBED_MODEL, return_format="list", show_progress=False
+            text=texts, model=EMBED_MODEL, return_format="list", show_progress=True
         )
 
     def get_search_text(self, video: JavVideo) -> str:
@@ -156,7 +156,7 @@ class JAVVideoStore:
             model=EMBED_MODEL,
             max_tokens=150,
             strict_sentences=True,
-            show_progress=False,
+            show_progress=True,
         )
 
         # Generate dense vectors
