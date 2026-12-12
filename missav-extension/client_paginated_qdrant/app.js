@@ -270,9 +270,9 @@ function app() {
       this.refetch();
     },
     searchSimilar(itemId) {
-      // Use the item ID as the query for similarity search
+      // Use the item ID for similarity search via dedicated endpoint
       this.clearPreviews();
-      this.mode = "search";
+      this.mode = "similarity";
       this.lastQuery = itemId;
       this.query = ""; // Clear the search input
       this.syncURL(true);
@@ -507,6 +507,46 @@ function app() {
         : null;
     },
     buildParams(reset) {
+      // Check if we're in similarity search mode
+      if (this.mode === "similarity") {
+        // Similarity search using point ID
+        const body = {
+          point_id: this.lastQuery,
+          limit: PAGE_SIZE,
+          include_codes:
+            this._codeList().length > 0 ? this._codeList() : undefined,
+          payload_fields: [
+            "code",
+            "episode",
+            "title",
+            "genres",
+            "release_date",
+            "thumbnail",
+            "url",
+            "video_id",
+            "preview",
+          ],
+        };
+        if (!reset && this.offset) {
+          body.offset = this.offset;
+        }
+        // MMR Configuration
+        const divLevel = DIVERSITY_LEVELS[this.diversity] ?? 0;
+        if (divLevel > 0) {
+          body.mmr = {
+            enabled: true,
+            diversity: divLevel,
+            candidates_limit: 100,
+          };
+        }
+        return {
+          kind: "similarity",
+          path: `/search/similarity`,
+          method: "POST",
+          body: body,
+        };
+      }
+
       // Standard Search Logic using POST /search/
       const body = {
         query: this.lastQuery || "",

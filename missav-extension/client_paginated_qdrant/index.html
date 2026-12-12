@@ -386,10 +386,18 @@
           <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
             <div>
               <h1 class="text-2xl font-extrabold tracking-tight text-slate-100">
-                <span
-                  >Results for
-                  <span class="text-accent-400" x-text="`“${lastQuery}”`"></span
-                ></span>
+                <template x-if="mode === 'similarity'">
+                  <span>Similar to video</span>
+                </template>
+                <template x-else>
+                  <span
+                    >Results for
+                    <span
+                      class="text-accent-400"
+                      x-text="`“${lastQuery}”`"
+                    ></span
+                  ></span>
+                </template>
               </h1>
               <p class="mt-1 text-sm text-slate-500">
                 <span>
