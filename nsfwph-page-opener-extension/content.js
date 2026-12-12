@@ -657,13 +657,22 @@
     let currentReaction = null;
     let availableReactions = [];
     let requiredReactions = [];
-    // ✅ NEW: Video detection
-    let videoDetails = [];
+
+    // ✅ UPDATED: Detect both Video and Iframe elements
     const videoElements = document.querySelectorAll("video");
-    const hasVideoElement = videoElements.length > 0;
+    const iframeElements = document.querySelectorAll("iframe");
+    const hasMediaElement =
+      videoElements.length > 0 || iframeElements.length > 0;
+
     log(`🔍 [THREAD-ANALYSIS] Main post element found: ${!!mainPost}`);
-    log(`🎥 [THREAD-ANALYSIS] Found ${videoElements.length} video elements`);
-    // Extract video details
+    log(
+      `🎥 [THREAD-ANALYSIS] Found ${videoElements.length} videos and ${iframeElements.length} iframes`,
+    );
+
+    // Extract media details for UI
+    let mediaDetails = [];
+
+    // Process Videos
     videoElements.forEach((video, index) => {
       const src =
         video.src || video.querySelector("source")?.src || "Unknown source";
@@ -671,7 +680,7 @@
       const duration = video.duration || 0;
       const width = video.videoWidth || 0;
       const height = video.videoHeight || 0;
-      // Try to find parent container for context
+
       const parentBlock =
         video.closest(".bbCodeBlock") ||
         video.closest(".message-body") ||
@@ -681,9 +690,11 @@
           ? "BBCode Block"
           : "Message Body"
         : "Unknown";
-      videoDetails.push({
+
+      mediaDetails.push({
         index: index + 1,
-        src: src.substring(0, 100), // Truncate long URLs
+        type: "video",
+        src: src.substring(0, 100),
         poster: poster,
         duration: duration,
         dimensions: `${width}x${height}`,
@@ -691,17 +702,44 @@
         element: video,
       });
     });
+
+    // ✅ NEW: Process Iframes
+    iframeElements.forEach((iframe, index) => {
+      const src = iframe.src || "Unknown source";
+      const parentBlock =
+        iframe.closest(".bbCodeBlock") ||
+        iframe.closest(".message-body") ||
+        iframe.parentElement;
+      const context = parentBlock
+        ? parentBlock.classList.contains("bbCodeBlock")
+          ? "BBCode Block"
+          : "Message Body"
+        : "Unknown";
+
+      mediaDetails.push({
+        index: index + 1,
+        type: "iframe",
+        src: src.substring(0, 100),
+        poster: "",
+        duration: 0,
+        dimensions: "N/A",
+        context: context,
+        element: iframe,
+      });
+    });
+
     if (!mainPost) {
       return {
         hasReaction,
         currentReaction,
         availableReactions,
         requiredReactions,
-        hasVideo: hasVideoElement,
-        videoCount: videoElements.length,
-        videoDetails: videoDetails,
+        hasMedia: hasMediaElement,
+        mediaCount: videoElements.length + iframeElements.length,
+        mediaDetails: mediaDetails,
       };
     }
+
     // Check if user has already reacted
     const reactedButton = mainPost.querySelector("a.reaction.has-reaction");
     if (reactedButton) {
@@ -714,12 +752,14 @@
         `✅ [THREAD-ANALYSIS] Existing reaction detected: ID=${currentReaction.id}`,
       );
     }
+
     // Find tooltip or fallback to action bar
     let triggerBtn = mainPost.querySelector("a.reaction:not(.has-reaction)");
     if (!triggerBtn && reactedButton) {
       triggerBtn = reactedButton;
       log(`ℹ️ [THREAD-ANALYSIS] Using reacted button to trigger tooltip`);
     }
+
     const reactTooltip = await findReactTooltipDynamic(triggerBtn, 5000);
     if (reactTooltip) {
       const reactionLinks = reactTooltip.querySelectorAll("a.reaction");
@@ -761,6 +801,7 @@
         `ℹ️ [THREAD-ANALYSIS] Fallback scraped ${availableReactions.length} reactions from action bar`,
       );
     }
+
     // Get hidden content requirements
     const mainArticle = document.querySelector(".message--article");
     if (mainArticle) {
@@ -790,54 +831,62 @@
         );
       }
     }
+
     if (requiredReactions.length === 0 && availableReactions.length > 0) {
       requiredReactions = [...availableReactions];
     }
+
     log(
-      `📊 [THREAD-ANALYSIS] Summary: hasReaction=${hasReaction}, videos=${videoDetails.length}, required=${requiredReactions.length}, available=${availableReactions.length}`,
+      `📊 [THREAD-ANALYSIS] Summary: hasReaction=${hasReaction}, media=${mediaDetails.length}, required=${requiredReactions.length}, available=${availableReactions.length}`,
     );
+
     return {
       hasReaction,
       currentReaction,
       availableReactions,
       requiredReactions,
-      hasVideo: hasVideoElement,
-      videoCount: videoElements.length,
-      videoDetails: videoDetails,
+      hasMedia: hasMediaElement,
+      mediaCount: videoElements.length + iframeElements.length,
+      mediaDetails: mediaDetails,
     };
   }
   function updateVideoInfo(panel, reactionInfo) {
     const container = panel.querySelector(".pto-video-list");
     if (!container) return;
-    if (!reactionInfo.hasVideo || reactionInfo.videoCount === 0) {
+
+    if (!reactionInfo.hasMedia || reactionInfo.mediaCount === 0) {
       container.innerHTML =
-        '<p style="color:#aaa;font-size:12px;">No videos detected</p>';
+        '<p style="color:#aaa;font-size:12px;">No videos or iframes detected</p>';
       return;
     }
+
     let html = "";
-    reactionInfo.videoDetails.forEach((video, index) => {
-      // Format duration
-      const minutes = Math.floor(video.duration / 60);
-      const seconds = Math.floor(video.duration % 60);
-      const durationStr =
-        video.duration > 0
-          ? `${minutes}:${seconds.toString().padStart(2, "0")}`
-          : "Unknown";
+    reactionInfo.mediaDetails.forEach((media, index) => {
+      const isVideo = media.type === "video";
+      const icon = isVideo ? "🎥" : "🌐";
+      const title = isVideo ? `Video #${media.index}` : `Embed #${media.index}`;
+
+      // Format duration for videos only
+      let durationStr = "N/A";
+      if (isVideo && media.duration > 0) {
+        const minutes = Math.floor(media.duration / 60);
+        const seconds = Math.floor(media.duration % 60);
+        durationStr = `${minutes}:${seconds.toString().padStart(2, "0")}`;
+      }
+
       html += `
         <div class="pto-video-item" style="margin-bottom:8px;padding:8px;background:#16213e;border-radius:4px;border-left: 3px solid #4caf50;">
           <div style="font-size:11px;color:#4caf50;margin-bottom:4px;font-weight:bold;">
-            🎥 Video #${video.index}
+            ${icon} ${title}
           </div>
           <div style="font-size:10px;color:#ffd700;margin-bottom:4px;">
-            📍 Location: ${escapeHtml(video.context)}
+            📍 Location: ${escapeHtml(media.context)}
           </div>
-          <div style="font-size:10px;color:#aaa;margin-bottom:4px;">
-            ⏱️ Duration: ${durationStr} | 📐 Size: ${video.dimensions}
-          </div>
+          ${isVideo ? `<div style="font-size:10px;color:#aaa;margin-bottom:4px;">⏱️ Duration: ${durationStr} | 📐 Size: ${media.dimensions}</div>` : ""}
           <div style="font-size:9px;color:#888;word-break:break-all;line-height:1.3;">
-            🔗 ${escapeHtml(video.src)}
+            🔗 ${escapeHtml(media.src)}
           </div>
-          ${video.poster ? `<div style="margin-top:6px;"><img src="${escapeHtml(video.poster)}" style="max-width:100%;border-radius:3px;cursor:pointer;" onclick="window.open('${escapeHtml(video.src)}', '_blank')" title="Click to open video"></div>` : ""}
+          ${isVideo && media.poster ? `<div style="margin-top:6px;"><img src="${escapeHtml(media.poster)}" style="max-width:100%;border-radius:3px;cursor:pointer;" onclick="window.open('${escapeHtml(media.src)}', '_blank')" title="Click to open video"></div>` : ""}
         </div>
       `;
     });

@@ -49,43 +49,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // ============================================================
 // CORE LOGIC
 // ============================================================
-// ✅ UPDATED: Accept message object instead of just URL
 async function handleCheckAndOpen(message) {
   const url = message.url;
-  const threadTimestamp = message.threadTimestamp; // ✅ NEW: Get timestamp from message
+  const threadTimestamp = message.threadTimestamp;
   const normalized = normalizeUrl(url);
   log("🔍 [DUPE-CHECK] Normalizing URL:", { original: url, normalized });
-  // --- Check 1: Pending opens (race condition guard) ---
+
   if (pendingOpens.has(normalized)) {
-    log(
-      "🚫 [DUPE-DETECTED] Reason: PENDING (Already being opened by another process)",
-    );
-    log("   -> URL:", normalized);
+    log("🚫 [DUPE-DETECTED] Reason: PENDING");
     return { opened: false, duplicate: true, reason: "pending" };
   }
   try {
-    // --- Check 2: Already open in any tab ---
     log("🔎 [DUPE-CHECK] Querying all open tabs...");
     const tabs = await chrome.tabs.query({});
     log(`   -> Found ${tabs.length} total tabs.`);
+
     let matchedTabId = null;
-    let matchReason = "";
     const isDuplicate = tabs.some((tab) => {
-      if (!tab.url) {
-        return false;
-      }
+      if (!tab.url) return false;
       const tabNormalized = normalizeUrl(tab.url);
       if (tabNormalized === normalized) {
         matchedTabId = tab.id;
-        matchReason = "EXACT_MATCH";
-        log("   -> ✅ MATCH FOUND! Tab ID:", tab.id, "| URL:", tab.url);
         return true;
       }
       return false;
     });
+
     if (isDuplicate) {
-      log("🚫 [DUPE-DETECTED] Reason: OPEN_TAB (" + matchReason + ")");
-      log("   -> Conflicting Tab ID:", matchedTabId);
+      log("🚫 [DUPE-DETECTED] Reason: OPEN_TAB");
       return {
         opened: false,
         duplicate: true,
@@ -95,7 +86,7 @@ async function handleCheckAndOpen(message) {
     } else {
       log("✅ [DUPE-CHECK] No duplicates found. Proceeding to open.");
     }
-    // ✅ NEW: Check Date Filter BEFORE opening tab if timestamp is available
+
     if (threadTimestamp) {
       const settings = await chrome.storage.local.get(["pto_daysBackFilter"]);
       const daysBack = settings.pto_daysBackFilter || 0;
@@ -103,65 +94,79 @@ async function handleCheckAndOpen(message) {
         const now = Date.now() / 1000;
         const cutoffTime = now - daysBack * 24 * 60 * 60;
         if (threadTimestamp < cutoffTime) {
-          log(
-            `🚫 [DATE-FILTER] Thread is too old. Timestamp: ${threadTimestamp}, Cutoff: ${cutoffTime}`,
-          );
+          log(`🚫 [DATE-FILTER] Thread is too old.`);
           return {
             opened: false,
             duplicate: false,
             reason: "filtered_by_date",
-            message: `Thread is older than ${daysBack} days`,
           };
         }
       }
     }
-    // --- Open new tab ---
+
     log("🆕 [ACTION] Opening new tab:", normalized);
     pendingOpens.add(normalized);
-    log("   -> Added to pendingOpens. Current size:", pendingOpens.size);
-    // Open in background (active: false)
+
     const newTab = await chrome.tabs.create({ url, active: false });
     openedCount++;
-    log(
-      "✅ [SUCCESS] Tab created. ID:",
-      newTab.id,
-      "| Total Opened:",
-      openedCount,
-    );
+    log("✅ [SUCCESS] Tab created. ID:", newTab.id);
+
     // --- Setup Auto-Close Listener ---
+    let hasHandledAutoClose = false;
+
     const onUpdatedListener = async (tabId, changeInfo, tab) => {
-      if (tabId === newTab.id && changeInfo.status === "complete") {
+      if (
+        tabId === newTab.id &&
+        changeInfo.status === "complete" &&
+        !hasHandledAutoClose
+      ) {
+        hasHandledAutoClose = true;
         log("🔄 [LOAD] Tab", tabId, "finished loading. Checking auto-close...");
-        // Remove listener once handled
+
         chrome.tabs.onUpdated.removeListener(onUpdatedListener);
         pendingOpens.delete(normalized);
-        log("   -> Removed from pendingOpens. Remaining:", pendingOpens.size);
-        // Check if auto-close is enabled in storage
+
         const settings = await chrome.storage.local.get(
           "pto_autoCloseIfReacted",
         );
         if (settings.pto_autoCloseIfReacted) {
           log(`   -> Auto-Close is ENABLED. Injecting check script...`);
-          await checkAndCloseIfReacted(newTab.id, normalized);
+          // Small delay to ensure DOM is fully ready
+          setTimeout(() => {
+            checkAndCloseIfReacted(newTab.id, normalized).catch((err) => {
+              logError(`💥 [AUTO-CLOSE] Unhandled error:`, err);
+            });
+          }, 500);
         } else {
-          log(
-            `   -> Auto-Close is DISABLED. Keeping tab open regardless of content.`,
-          );
+          log(`   -> Auto-Close is DISABLED.`);
         }
       }
     };
+
     chrome.tabs.onUpdated.addListener(onUpdatedListener);
-    // Safety net: remove from pending after 15s regardless
-    setTimeout(() => {
+
+    // ✅ UPDATED SAFETY NET: Force check if onUpdated doesn't fire
+    setTimeout(async () => {
       if (pendingOpens.has(normalized)) {
         pendingOpens.delete(normalized);
         chrome.tabs.onUpdated.removeListener(onUpdatedListener);
         logWarn(
-          "⏰ [TIMEOUT] Safety timeout: removed from pendingOpens:",
-          normalized,
+          "⏰ [TIMEOUT] Safety timeout reached. Forcing auto-close check...",
         );
+
+        const settings = await chrome.storage.local.get(
+          "pto_autoCloseIfReacted",
+        );
+        if (settings.pto_autoCloseIfReacted && !hasHandledAutoClose) {
+          hasHandledAutoClose = true;
+          log(`   -> Forcing check for tab ${newTab.id}...`);
+          checkAndCloseIfReacted(newTab.id, normalized).catch((err) => {
+            logError(`💥 [AUTO-CLOSE] Unhandled error in forced check:`, err);
+          });
+        }
       }
     }, 15000);
+
     return { opened: true, duplicate: false, tabId: newTab.id };
   } catch (err) {
     pendingOpens.delete(normalized);
@@ -174,24 +179,17 @@ async function handleCheckAndOpen(message) {
 }
 /**
  * Injects a lightweight script to check for reactions and closes the tab if appropriate.
- *
- * Updated Decision Logic:
- * 0. Check date filter first - Close tab if older than Days Back Filter
- * 1. No Reaction + Auto-React Enabled -> Trigger Reaction & Wait -> Re-evaluate
- * 2. Has Reaction -> Close tab (already interacted)
- * 3. No Reaction + Has Media INSIDE BBCode Blocks -> Keep tab open
- * 4. No Reaction + No Media INSIDE BBCode Blocks -> Close tab (considered "useless")
+ * Handles slow connections via progressive backoff and DOM readiness checks.
  */
 async function checkAndCloseIfReacted(tabId, url) {
   try {
     if (!/\/threads\/\d+/.test(url) && !/\/posts\/\d+/.test(url)) {
-      log("ℹ️ [AUTO-CLOSE] Skipping reaction check: Not a thread/post URL");
+      log("ℹ️ [AUTO-CLOSE] Skipping: Not a thread/post URL");
       return;
     }
 
     log(`🔍 [AUTO-CLOSE] Starting analysis for tab ${tabId}...`);
 
-    // Get settings
     const settings = await chrome.storage.local.get([
       "pto_autoCloseIfReacted",
       "pto_autoTriggerReaction",
@@ -201,47 +199,53 @@ async function checkAndCloseIfReacted(tabId, url) {
     const shouldAutoReact = settings.pto_autoTriggerReaction;
     const daysBack = settings.pto_daysBackFilter || 0;
 
-    // Helper to perform the actual content check
+    // Helper: Check if DOM is ready and extract data
     const performContentCheck = async () => {
       try {
         const results = await chrome.scripting.executeScript({
           target: { tabId: tabId },
           func: () => {
+            // 1. Check if main post exists (DOM Readiness)
+            const mainPost =
+              document.querySelector(".js-post:first-of-type") ||
+              document.querySelector(".message:first-of-type");
+
+            if (!mainPost) {
+              return { domReady: false };
+            }
+
             let threadTimestamp = null;
             const timeElement = document.querySelector("time[data-timestamp]");
             if (timeElement && timeElement.dataset.timestamp) {
               threadTimestamp = parseInt(timeElement.dataset.timestamp, 10);
             }
 
-            // Check for Reactions
-            const mainPost =
-              document.querySelector(".js-post:first-of-type") ||
-              document.querySelector(".message:first-of-type");
-
+            // 2. Check Reaction Status
             let hasReaction = false;
-            if (mainPost) {
-              if (mainPost.querySelector("a.reaction.has-reaction")) {
-                hasReaction = true;
-              }
+            if (mainPost.querySelector("a.reaction.has-reaction")) {
+              hasReaction = true;
             }
 
-            // ✅ NEW: Check for Video/Iframe ONLY within BBCode Blocks
+            // 3. Check Media in BBCode Blocks
             const bbCodeBlocks = document.querySelectorAll(".bbCodeBlock");
             let hasMediaInBbCode = false;
+            let mediaCount = 0;
 
             bbCodeBlocks.forEach((block) => {
-              if (
-                block.querySelector("video") ||
-                block.querySelector("iframe")
-              ) {
+              const videos = block.querySelectorAll("video");
+              const iframes = block.querySelectorAll("iframe");
+              if (videos.length > 0 || iframes.length > 0) {
                 hasMediaInBbCode = true;
+                mediaCount += videos.length + iframes.length;
               }
             });
 
             return {
+              domReady: true,
               threadTimestamp: threadTimestamp,
               hasReaction: hasReaction,
               hasMediaInBbCode: hasMediaInBbCode,
+              mediaCount: mediaCount,
             };
           },
         });
@@ -256,11 +260,25 @@ async function checkAndCloseIfReacted(tabId, url) {
       }
     };
 
-    // Initial Check
-    let checkResult = await performContentCheck();
-    if (!checkResult) {
+    // --- Step 0: Initial Check with DOM Wait ---
+    let checkResult = null;
+    let domWaitRetries = 10;
+
+    // Wait for DOM to be ready (up to 5 seconds)
+    while (domWaitRetries > 0) {
+      checkResult = await performContentCheck();
+      if (checkResult && checkResult.domReady) break;
+
+      log(
+        `⏳ [AUTO-CLOSE] Waiting for DOM to be ready... (${11 - domWaitRetries}/10)`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      domWaitRetries--;
+    }
+
+    if (!checkResult || !checkResult.domReady) {
       logWarn(
-        `⚠️ [AUTO-CLOSE] Script returned no results for tab ${tabId}. Keeping open.`,
+        `⚠️ [AUTO-CLOSE] DOM did not become ready in time for tab ${tabId}. Keeping open.`,
       );
       return;
     }
@@ -270,7 +288,7 @@ async function checkAndCloseIfReacted(tabId, url) {
       hasMediaInBbCode: checkResult.hasMediaInBbCode,
     });
 
-    // --- Step 0: Date Filter ---
+    // --- Step 1: Date Filter ---
     if (checkResult.threadTimestamp && daysBack > 0) {
       const now = Date.now() / 1000;
       const cutoffTime = now - daysBack * 24 * 60 * 60;
@@ -281,82 +299,89 @@ async function checkAndCloseIfReacted(tabId, url) {
       }
     }
 
-    // --- Step 1: Handle Auto-Reaction First ---
+    // --- Step 2: Handle Auto-Reaction with Progressive Backoff ---
     if (!checkResult.hasReaction && shouldAutoReact) {
       log(`⏳ [AUTO-CLOSE] No reaction found. Triggering auto-reaction...`);
 
-      // Inject script to trigger reaction
-      await chrome.scripting.executeScript({
-        target: { tabId: tabId },
-        func: () => {
-          const mainPost =
-            document.querySelector(".js-post:first-of-type") ||
-            document.querySelector(".message:first-of-type");
+      // Trigger Reaction
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tabId },
+          func: () => {
+            const mainPost =
+              document.querySelector(".js-post:first-of-type") ||
+              document.querySelector(".message:first-of-type");
 
-          if (mainPost) {
-            // Find the first available reaction button that isn't already reacted
-            const reactionBtn = mainPost.querySelector(
-              "a.reaction:not(.has-reaction)",
-            );
-            if (reactionBtn) {
-              reactionBtn.click();
-              console.log("[PTO-AUTO-REACT] Clicked reaction button");
+            if (mainPost) {
+              const reactionBtn = mainPost.querySelector(
+                "a.reaction:not(.has-reaction)",
+              );
+              if (reactionBtn) {
+                reactionBtn.click();
+              }
             }
-          }
-        },
-      });
+          },
+        });
+      } catch (e) {
+        logError(`💥 [AUTO-CLOSE] Error triggering reaction:`, e.message);
+      }
 
-      // Wait for reaction to process and DOM to update
+      // Wait for reaction to register using Progressive Backoff
       let reactionDetected = false;
-      const maxRetries = 5;
-      const retryDelay = 1000; // 1 second between retries
+      const maxRetries = 8;
 
       for (let i = 0; i < maxRetries; i++) {
-        await new Promise((resolve) => setTimeout(resolve, retryDelay));
+        // Progressive delay: 500ms, 500ms, 1000ms, 1000ms, 1500ms, 1500ms, 2000ms, 2000ms
+        const delay = 500 + Math.floor(i / 2) * 500;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+
         log(
-          `🔄 [AUTO-CLOSE] Re-checking for reaction (Attempt ${i + 1}/${maxRetries})...`,
+          `🔄 [AUTO-CLOSE] Re-checking reaction (Attempt ${i + 1}/${maxRetries})...`,
         );
 
         const reCheck = await performContentCheck();
         if (reCheck && reCheck.hasReaction) {
           reactionDetected = true;
-          checkResult = reCheck; // Update with latest data
-          log(`✅ [AUTO-CLOSE] Reaction detected after wait.`);
+          checkResult = reCheck;
+          log(`✅ [AUTO-CLOSE] Reaction detected after ${delay}ms wait.`);
           break;
         }
       }
 
       if (!reactionDetected) {
         log(
-          `⚠️ [AUTO-CLOSE] Auto-reaction may have failed or delayed. Proceeding with current state.`,
+          `⚠️ [AUTO-CLOSE] Auto-reaction failed to register. Proceeding with current state.`,
         );
       }
     }
 
     // --- Final Decision Logic ---
 
-    // If has reaction (either initially or after auto-react): Close
+    // 1. If has reaction: Close
     if (checkResult.hasReaction) {
       log(`🚫 [AUTO-CLOSE] DECISION: CLOSE | Reason: HAS_REACTION`);
       chrome.tabs.remove(tabId);
       return;
     }
 
-    // If no reaction: Check for media content INSIDE BBCode blocks
+    // 2. If no reaction: Check for media in BBCode
     if (checkResult.hasMediaInBbCode) {
-      log(`✅ [AUTO-CLOSE] DECISION: KEEP_OPEN | Reason: HAS_MEDIA_IN_BBCODE`);
-      // Keep tab open
+      log(
+        `✅ [AUTO-CLOSE] DECISION: KEEP_OPEN | Reason: HAS_MEDIA_IN_BBCODE (${checkResult.mediaCount} items)`,
+      );
     } else {
-      // No reaction, no media in BBCode -> Considered "Useless"
+      // 3. No reaction AND No media in BBCode -> Useless
       log(
         `🚫 [AUTO-CLOSE] DECISION: CLOSE | Reason: USELESS (No reaction, no media in BBCode)`,
       );
       chrome.tabs.remove(tabId);
     }
   } catch (e) {
-    logError(`💥 [AUTO-CLOSE] Error during check for tab ${tabId}:`, e.message);
-    // Safety fallback: Keep tab open on error
-    logWarn(`⚠️ [AUTO-CLOSE] Keeping tab ${tabId} open due to error.`);
+    logError(
+      `💥 [AUTO-CLOSE] Critical Error during check for tab ${tabId}:`,
+      e.message,
+    );
+    logWarn(`⚠️ [AUTO-CLOSE] Keeping tab ${tabId} open due to critical error.`);
   }
 }
 
