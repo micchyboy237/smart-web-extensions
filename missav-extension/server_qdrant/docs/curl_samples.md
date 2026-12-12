@@ -1,4 +1,4 @@
-Here are sample `curl` commands to interact with the FastAPI backend we designed. These commands cover searching, faceting, and administrative tasks based on the logic found in your provided scripts.
+Here are sample `curl` commands to interact with the FastAPI backend we designed. These commands cover searching and faceting with advanced features like MMR diversity and cursor-based pagination.
 
 ### 1. Search Endpoints
 
@@ -74,8 +74,8 @@ curl -X 'POST' \
   }'
 ```
 
-**MMR Diversity**
-Retrieves diverse results that are similar to the query
+**MMR Diversity Search**
+Retrieves diverse results that balance relevance with variety. Useful for avoiding duplicate-looking items.
 
 ```bash
 curl -X 'POST' \
@@ -90,6 +90,35 @@ curl -X 'POST' \
       "diversity": 0.5,
       "candidates_limit": 100
     }
+  }'
+```
+
+**Paginated Search (First Page)**
+Retrieves the first page of results.
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/search/' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "query": "amateur",
+    "limit": 5,
+    "mode": "hybrid"
+  }'
+```
+
+**Paginated Search (Next Page)**
+Use the `next_offset` value from the previous response to fetch the next page.
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/search/' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "query": "amateur",
+    "limit": 5,
+    "mode": "hybrid",
+    "offset": 5
   }'
 ```
 
@@ -144,4 +173,5 @@ curl -X 'POST' \
 
 - **Base URL**: Assumes the server is running on `http://localhost:8000`. Change this if your host/port differs.
 - **Embedding Dependencies**: The search endpoints rely on the `jet` libraries for embedding. If these are not available in your environment, the `JavVideoService` in `services/jav_video_service.py` has a mock fallback that generates random vectors for testing purposes.
-- **Migration**: The migration endpoint triggers a background task. It will return immediately with an "accepted" status. Check your server logs for progress updates.
+- **Pagination**: The API uses cursor-based pagination. Always use the `next_offset` provided in the response for the subsequent request to ensure consistency and performance.
+- **MMR**: Maximal Marginal Relevance (MMR) is best used with `dense` or `hybrid` modes. It requires a `candidates_limit` higher than the final `limit` to effectively rerank for diversity.

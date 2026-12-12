@@ -1,5 +1,4 @@
-# Jet_Apps/web-extensions/smart-web-extensions/missav-extension/server_qdrant/services/jav_video_service.py
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from config import settings
 from qdrant_client import QdrantClient
@@ -90,7 +89,8 @@ class JavVideoService:
         exclude_codes: Optional[List[str]] = None,
         payload_fields: Optional[List[str]] = None,
         mmr_params: Optional[Dict] = None,
-    ) -> List[Dict]:
+        offset: Optional[int] = None,
+    ) -> Tuple[List[Dict], Optional[int]]:
         search_filter = self._build_filter(include_codes, exclude_codes)
 
         with_payload = True
@@ -115,7 +115,8 @@ class JavVideoService:
                 models.Prefetch(
                     query=dense_vector,
                     using=self.dense_vector_name,
-                    limit=limit * 2,
+                    limit=(limit + (offset or 0))
+                    * 2,  # Adjust prefetch limit for offset
                     filter=search_filter,
                 )
             )
@@ -123,14 +124,12 @@ class JavVideoService:
                 models.Prefetch(
                     query=models.Document(text=query, model="Qdrant/bm25"),
                     using=self.sparse_vector_name,
-                    limit=limit * 2,
+                    limit=(limit + (offset or 0))
+                    * 2,  # Adjust prefetch limit for offset
                     filter=search_filter,
                 )
             )
             final_query = models.FusionQuery(fusion=models.Fusion.RRF)
-            # For hybrid, we don't use a single 'using' vector at the root level usually,
-            # but MMR needs a vector to calculate diversity.
-            # We'll default to dense for MMR diversity calculation in hybrid mode.
             using_vector = self.dense_vector_name
         else:
             raise ValueError(f"Unknown search mode: {mode}")
@@ -140,10 +139,7 @@ class JavVideoService:
             diversity = mmr_params.get("diversity", 0.5)
             candidates_limit = mmr_params.get("candidates_limit", 100)
 
-            # MMR requires a NearestQuery wrapper
-            # If we are in hybrid mode, we still need a base vector for MMR diversity calculation
             if mode == "hybrid":
-                # In hybrid mode, we use the dense vector for MMR diversity
                 dense_vector = self._embed_query(query)
                 mmr_query = models.NearestQuery(
                     nearest=dense_vector,
@@ -151,20 +147,16 @@ class JavVideoService:
                         diversity=diversity, candidates_limit=candidates_limit
                     ),
                 )
-                # When using MMR with prefetches, the MMR query acts as the reranker
                 final_query = mmr_query
             else:
-                # For dense/sparse, wrap the existing query
-                if isinstance(final_query, list):  # Dense vector
+                if isinstance(final_query, list):
                     mmr_query = models.NearestQuery(
                         nearest=final_query,
                         mmr=models.Mmr(
                             diversity=diversity, candidates_limit=candidates_limit
                         ),
                     )
-                else:  # Sparse document
-                    # MMR typically works best with dense vectors for diversity calculation
-                    # If sparse, we might need to embed it densely anyway or skip MMR
+                else:
                     console.print(
                         "[yellow]MMR is primarily designed for dense vector diversity. Applying with dense embedding.[/yellow]"
                     )
@@ -177,25 +169,38 @@ class JavVideoService:
                     )
                 final_query = mmr_query
 
+        # Request one extra item to determine if there is a next page
+        search_limit = limit + 1
+
         results = self.client.query_points(
             collection_name=self.collection_name,
             prefetch=prefetches if prefetches else None,
             query=final_query,
             using=using_vector if mode != "hybrid" else None,
             query_filter=search_filter if mode != "hybrid" else None,
-            limit=limit,
+            limit=search_limit,
+            offset=offset,  # Integer offset
             with_payload=with_payload,
             with_vectors=False,
         )
 
         processed_results = []
-        for point in results.points:
+        next_offset = None
+
+        # Process results
+        points = results.points
+        if len(points) > limit:
+            # We have more results than requested
+            next_offset = (offset or 0) + limit
+            points = points[:limit]
+
+        for point in points:
             payload = point.payload.copy() if point.payload else {}
             payload["score"] = point.score
             payload["id"] = str(point.id)
             processed_results.append(payload)
 
-        return processed_results
+        return processed_results, next_offset
 
     def get_facets(
         self,

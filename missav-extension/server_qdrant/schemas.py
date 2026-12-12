@@ -7,8 +7,8 @@ class MmrParams(BaseModel):
     """Parameters for Maximal Marginal Relevance (MMR) reranking."""
 
     enabled: bool = False
-    diversity: float = 0.5  # 0.0 = pure relevance, 1.0 = pure diversity
-    candidates_limit: int = 100  # Number of candidates to pre-select for reranking
+    diversity: float = 0.5
+    candidates_limit: int = 100
 
 
 class SearchRequest(BaseModel):
@@ -18,7 +18,8 @@ class SearchRequest(BaseModel):
     include_codes: Optional[List[str]] = None
     exclude_codes: Optional[List[str]] = None
     payload_fields: Optional[List[str]] = None
-    mmr: Optional[MmrParams] = None  # New field for MMR configuration
+    mmr: Optional[MmrParams] = None
+    offset: Optional[int] = None  # Integer offset for pagination
 
 
 class FacetRequest(BaseModel):
@@ -52,3 +53,9 @@ class FacetHit(BaseModel):
 class FacetResponse(BaseModel):
     key: str
     hits: List[FacetHit]
+
+
+class SearchResponse(BaseModel):
+    results: List[VideoResponse]
+    next_offset: Optional[int] = None  # Integer offset for the next page
+    total_results_in_page: int
