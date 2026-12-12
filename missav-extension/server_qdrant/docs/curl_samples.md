@@ -74,6 +74,25 @@ curl -X 'POST' \
   }'
 ```
 
+**MMR Diversity**
+Retrieves diverse results that are similar to the query
+
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/search/' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "query": "wife cuckold",
+    "limit": 10,
+    "mode": "hybrid",
+    "mmr": {
+      "enabled": true,
+      "diversity": 0.5,
+      "candidates_limit": 100
+    }
+  }'
+```
+
 ---
 
 ### 2. Facet Endpoints

@@ -1,3 +1,4 @@
+# Jet_Apps/web-extensions/smart-web-extensions/missav-extension/server_qdrant/routes/search.py
 from db import get_qdrant_client
 from fastapi import APIRouter, Depends, HTTPException
 from qdrant_client import QdrantClient
@@ -13,6 +14,7 @@ async def search_videos(
 ):
     service = JavVideoService(client)
     try:
+        mmr_dict = request.mmr.dict() if request.mmr else None
         results = service.search_videos(
             query=request.query,
             limit=request.limit,
@@ -20,6 +22,7 @@ async def search_videos(
             include_codes=request.include_codes,
             exclude_codes=request.exclude_codes,
             payload_fields=request.payload_fields,
+            mmr_params=mmr_dict,
         )
         return results
     except Exception as e:

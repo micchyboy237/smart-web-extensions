@@ -89,6 +89,7 @@ class JavVideoService:
         include_codes: Optional[List[str]] = None,
         exclude_codes: Optional[List[str]] = None,
         payload_fields: Optional[List[str]] = None,
+        mmr_params: Optional[Dict] = None,
     ) -> List[Dict]:
         search_filter = self._build_filter(include_codes, exclude_codes)
 
@@ -98,12 +99,16 @@ class JavVideoService:
 
         prefetches = []
         final_query = None
+        using_vector = None
 
+        # Determine base query vector/document based on mode
         if mode == "dense":
             dense_vector = self._embed_query(query)
             final_query = dense_vector
+            using_vector = self.dense_vector_name
         elif mode == "sparse":
             final_query = models.Document(text=query, model="Qdrant/bm25")
+            using_vector = self.sparse_vector_name
         elif mode == "hybrid":
             dense_vector = self._embed_query(query)
             prefetches.append(
@@ -123,16 +128,60 @@ class JavVideoService:
                 )
             )
             final_query = models.FusionQuery(fusion=models.Fusion.RRF)
+            # For hybrid, we don't use a single 'using' vector at the root level usually,
+            # but MMR needs a vector to calculate diversity.
+            # We'll default to dense for MMR diversity calculation in hybrid mode.
+            using_vector = self.dense_vector_name
         else:
             raise ValueError(f"Unknown search mode: {mode}")
+
+        # Apply MMR if enabled
+        if mmr_params and mmr_params.get("enabled"):
+            diversity = mmr_params.get("diversity", 0.5)
+            candidates_limit = mmr_params.get("candidates_limit", 100)
+
+            # MMR requires a NearestQuery wrapper
+            # If we are in hybrid mode, we still need a base vector for MMR diversity calculation
+            if mode == "hybrid":
+                # In hybrid mode, we use the dense vector for MMR diversity
+                dense_vector = self._embed_query(query)
+                mmr_query = models.NearestQuery(
+                    nearest=dense_vector,
+                    mmr=models.Mmr(
+                        diversity=diversity, candidates_limit=candidates_limit
+                    ),
+                )
+                # When using MMR with prefetches, the MMR query acts as the reranker
+                final_query = mmr_query
+            else:
+                # For dense/sparse, wrap the existing query
+                if isinstance(final_query, list):  # Dense vector
+                    mmr_query = models.NearestQuery(
+                        nearest=final_query,
+                        mmr=models.Mmr(
+                            diversity=diversity, candidates_limit=candidates_limit
+                        ),
+                    )
+                else:  # Sparse document
+                    # MMR typically works best with dense vectors for diversity calculation
+                    # If sparse, we might need to embed it densely anyway or skip MMR
+                    console.print(
+                        "[yellow]MMR is primarily designed for dense vector diversity. Applying with dense embedding.[/yellow]"
+                    )
+                    dense_vector = self._embed_query(query)
+                    mmr_query = models.NearestQuery(
+                        nearest=dense_vector,
+                        mmr=models.Mmr(
+                            diversity=diversity, candidates_limit=candidates_limit
+                        ),
+                    )
+                final_query = mmr_query
 
         results = self.client.query_points(
             collection_name=self.collection_name,
             prefetch=prefetches if prefetches else None,
             query=final_query,
-            using=self.dense_vector_name
-            if mode == "dense"
-            else (self.sparse_vector_name if mode == "sparse" else None),
+            using=using_vector if mode != "hybrid" else None,
             query_filter=search_filter if mode != "hybrid" else None,
             limit=limit,
             with_payload=with_payload,
