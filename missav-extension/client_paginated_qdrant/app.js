@@ -551,9 +551,7 @@ function app() {
     buildParams(reset) {
       // Check if we're in similarity search mode
       if (this.mode === "similarity") {
-        // Similarity search using video_id
         const body = {
-          // Ensure lowercase in API request
           video_id: this.similarityTarget.toLowerCase(),
           limit: PAGE_SIZE,
           include_codes:
@@ -573,7 +571,8 @@ function app() {
         if (!reset && this.offset) {
           body.offset = this.offset;
         }
-        // MMR Configuration
+
+        // ✅ Apply Diversity (MMR) to Similarity Search
         const divLevel = DIVERSITY_LEVELS[this.diversity] ?? 0;
         if (divLevel > 0) {
           body.mmr = {
@@ -582,6 +581,7 @@ function app() {
             candidates_limit: 100,
           };
         }
+
         return {
           kind: "similarity",
           path: `/search/similarity`,
@@ -590,11 +590,11 @@ function app() {
         };
       }
 
-      // Standard Search Logic using POST /search/
+      // Standard Search Logic
       const body = {
         query: this.lastQuery || "",
         limit: PAGE_SIZE,
-        mode: this.searchMode, // Use selected search mode
+        mode: this.searchMode,
         include_codes:
           this._codeList().length > 0 ? this._codeList() : undefined,
         payload_fields: [
@@ -612,7 +612,8 @@ function app() {
       if (!reset && this.offset) {
         body.offset = this.offset;
       }
-      // MMR Configuration
+
+      // ✅ Apply Diversity (MMR) to Standard Search
       const divLevel = DIVERSITY_LEVELS[this.diversity] ?? 0;
       if (divLevel > 0) {
         body.mmr = {
@@ -621,6 +622,7 @@ function app() {
           candidates_limit: 100,
         };
       }
+
       return {
         kind: "grouped",
         path: `/search/`,

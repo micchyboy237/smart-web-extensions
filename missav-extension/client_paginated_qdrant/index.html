@@ -448,7 +448,67 @@
             </div>
             <!-- active filter pills -->
             <div class="flex flex-wrap items-center gap-1.5">
-              <!-- ... rest of filters ... -->
+              <div
+                class="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-ink-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-400"
+                title="Diversify results (MMR)"
+              >
+                <i data-lucide="shuffle" class="h-3 w-3"></i>
+                <select
+                  :value="diversity"
+                  @change="setDiversity($event.target.value)"
+                  class="cursor-pointer bg-transparent text-[11px] font-medium text-slate-300 focus:outline-none [color-scheme:dark]"
+                >
+                  <option value="off">Diversity: off</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </div>
+              <template x-for="g in filters.genres" :key="g">
+                <span
+                  class="inline-flex items-center gap-1 rounded-full bg-accent-500/15 py-0.5 pl-2.5 pr-1 text-[11px] font-medium text-accent-300"
+                >
+                  <span x-text="g"></span>
+                  <button
+                    @click="toggleGenre(g)"
+                    class="rounded-full p-0.5 hover:bg-white/10"
+                  >
+                    <i data-lucide="x" class="h-3 w-3"></i>
+                  </button>
+                </span>
+              </template>
+              <template x-if="filters.from || filters.to">
+                <span
+                  class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 py-0.5 pl-2.5 pr-1 text-[11px] font-medium text-emerald-300"
+                >
+                  <span
+                    x-text="`${filters.from || '…'} → ${filters.to || '…'}`"
+                  ></span>
+                  <button
+                    @click="filters.from=''; filters.to=''; refetch()"
+                    class="rounded-full p-0.5 hover:bg-white/10"
+                  >
+                    <i data-lucide="x" class="h-3 w-3"></i>
+                  </button>
+                </span>
+              </template>
+              <template x-if="filters.completionFilter !== 'all'">
+                <span
+                  class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 py-0.5 pl-2.5 pr-1 text-[11px] font-medium text-emerald-300"
+                >
+                  <i
+                    :data-lucide="filters.completionFilter === 'complete' ? 'check-circle-2' : 'alert-circle'"
+                    class="h-3 w-3"
+                  ></i>
+                  <span x-text="filters.completionFilter"></span>
+                  <button
+                    @click="setCompletionFilter('all')"
+                    class="rounded-full p-0.5 hover:bg-white/10"
+                  >
+                    <i data-lucide="x" class="h-3 w-3"></i>
+                  </button>
+                </span>
+              </template>
             </div>
           </div>
           <!-- Paginated Results -->
