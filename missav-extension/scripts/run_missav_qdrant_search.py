@@ -7,7 +7,7 @@ import argparse
 import json
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import matplotlib.pyplot as plt
 from rich.console import Console
@@ -47,20 +47,12 @@ class JAVSearchEngine:
             query = f"{EMBED_QUERY_PREFIX}{query}"
 
         # Call jet_embed with a list containing the single query to ensure batch format
-        # This avoids ambiguity between single-vector and batch-vector returns
         result_batch = jet_embed(text=[query], model=EMBED_MODEL, return_format="list")
-
-        console.print(
-            f"[dim]Raw result type: {type(result_batch)}, Length: {len(result_batch) if hasattr(result_batch, '__len__') else 'N/A'}[/dim]"
-        )
 
         if not result_batch:
             raise ValueError("Embedding function returned empty result")
 
         result = result_batch[0]
-        console.print(
-            f"[dim]First element type: {type(result)}, Length: {len(result) if hasattr(result, '__len__') else 'N/A'}[/dim]"
-        )
 
         # Ensure it is a standard Python list of floats
         if hasattr(result, "tolist"):
@@ -76,35 +68,43 @@ class JAVSearchEngine:
         if not result:
             raise ValueError("Embedding vector is empty")
 
-        # Verify first few elements
-        console.print(
-            f"[dim]First 3 elements: {result[:3]} (Types: {[type(x).__name__ for x in result[:3]]})[/dim]"
-        )
-
         return result
 
-    def search_hybrid(self, query: str, limit: int = 10) -> List[Dict]:
+    def search_hybrid(
+        self, query: str, limit: int = 10, codes: Optional[List[str]] = None
+    ) -> List[Dict]:
         """
         Perform hybrid search combining semantic (dense) and keyword (sparse) results.
+        If codes are provided, they are used as a filter.
         """
         dense_vector = self._embed_query(query)
 
-        console.print(
-            f"[dim]Creating dense prefetch with vector length: {len(dense_vector)}[/dim]"
-        )
+        # Build filter if codes are provided
+        search_filter = None
+        if codes:
+            # Normalize codes to lowercase for matching payload
+            normalized_codes = [c.lower() for c in codes]
+            console.print(f"[dim]Filtering by codes: {normalized_codes}[/dim]")
+            search_filter = models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="code", match=models.MatchAny(any=normalized_codes)
+                    )
+                ]
+            )
 
-        # Pass the vector directly as the query for the prefetch
-        # This avoids NearestQuery wrapper issues and matches official docs
         dense_prefetch = models.Prefetch(
             query=dense_vector,
             using=DENSE_VECTOR_NAME,
             limit=limit * 2,
+            filter=search_filter,  # Apply filter to dense prefetch
         )
 
         sparse_prefetch = models.Prefetch(
             query=models.Document(text=query, model="Qdrant/bm25"),
             using=SPARSE_VECTOR_NAME,
             limit=limit * 2,
+            filter=search_filter,  # Apply filter to sparse prefetch
         )
 
         console.print(
@@ -127,28 +127,6 @@ class JAVSearchEngine:
             payload["_id"] = str(point.id)
             processed_results.append(payload)
 
-        return processed_results
-
-    def search_by_code(self, code: str, limit: int = 10) -> List[Dict]:
-        """Search for videos by exact studio/series code."""
-        results = self.client.query_points(
-            collection_name=COLLECTION_NAME,
-            query_filter=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="code", match=models.MatchValue(value=code.lower())
-                    )
-                ]
-            ),
-            limit=limit,
-            with_payload=True,
-            with_vectors=False,
-        )
-        processed_results = []
-        for point in results.points:
-            payload = point.payload.copy() if point.payload else {}
-            payload["_id"] = str(point.id)
-            processed_results.append(payload)
         return processed_results
 
 
@@ -197,7 +175,8 @@ def generate_charts(all_results: Dict[str, List[Dict]]):
                 plt.ylabel("Frequency")
                 plt.tight_layout()
                 score_chart_path = (
-                    OUTPUT_DIR / f"score_dist_{query.replace(' ', '_')}.png"
+                    OUTPUT_DIR
+                    / f"score_dist_{query.replace(' ', '_').replace(':', '_')}.png"
                 )
                 plt.savefig(score_chart_path)
                 plt.close()
@@ -231,8 +210,15 @@ def main():
         "-q",
         "--queries",
         nargs="+",
-        default=["wife cuckold", "mother son"],
-        help="List of search queries",
+        default=[],
+        help="List of text search queries",
+    )
+    parser.add_argument(
+        "-c",
+        "--codes",
+        nargs="+",
+        default=[],
+        help="List of codes to filter the search results",
     )
     parser.add_argument(
         "-l",
@@ -243,42 +229,64 @@ def main():
     )
     args = parser.parse_args()
 
+    # If no queries or codes provided, use defaults for queries
+    if not args.queries and not args.codes:
+        args.queries = ["wife cuckold", "mother son"]
+
     engine = JAVSearchEngine()
     all_results = {}
 
+    total_tasks = len(args.queries)
     console.print(
-        f"[bold blue]Starting search for {len(args.queries)} queries...[/bold blue]"
+        f"[bold blue]Starting search for {total_tasks} queries...[/bold blue]"
     )
+    if args.codes:
+        console.print(
+            f"[bold cyan]Filtering results by codes: {args.codes}[/bold cyan]"
+        )
 
+    # Process Text Queries with optional Code Filter
     for query in args.queries:
-        console.print(f"\n[bold]Searching for: '{query}'[/bold]")
+        task_name = f"query:{query}"
+        if args.codes:
+            task_name += f"_filtered_by_{len(args.codes)}_codes"
+
+        console.print(f"\n[bold]Searching for query: '{query}'[/bold]")
         try:
-            results = engine.search_hybrid(query, limit=args.limit)
-            all_results[query] = results
+            results = engine.search_hybrid(
+                query, limit=args.limit, codes=args.codes if args.codes else None
+            )
+            all_results[task_name] = results
 
             if results:
                 display_results_table(query, results)
             else:
                 console.print("[yellow]No results found.[/yellow]")
 
-            save_results_to_json(f"results_{query.replace(' ', '_')}.json", results)
+            save_results_to_json(
+                f"results_{task_name.replace(':', '_').replace(' ', '_')}.json", results
+            )
 
         except Exception as e:
-            console.print(f"[red]Error searching for '{query}': {e}[/red]")
+            console.print(f"[red]Error searching for query '{query}': {e}[/red]")
             import traceback
 
             traceback.print_exc()
-            all_results[query] = []
+            all_results[task_name] = []
 
     input_config = {
         "queries": args.queries,
+        "filter_codes": args.codes,
         "limit": args.limit,
         "collection": COLLECTION_NAME,
     }
     save_results_to_json("input_config.json", input_config)
-    save_results_to_json(
-        "all_results_summary.json", {q: len(r) for q, r in all_results.items()}
-    )
+
+    # Summary counts
+    summary = {}
+    for k, v in all_results.items():
+        summary[k] = len(v)
+    save_results_to_json("all_results_summary.json", summary)
 
     console.print("\n[bold]Generating Charts...[/bold]")
     generate_charts(all_results)
