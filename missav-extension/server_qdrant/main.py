@@ -1,21 +1,6 @@
 import argparse
 
 import uvicorn
-from app.routes import facets, search
-from fastapi import FastAPI
-
-app = FastAPI(
-    title="MissAV Qdrant API", description="API for JAV Videos Qdrant Collection"
-)
-
-app.include_router(search.router)
-app.include_router(facets.router)
-
-
-@app.get("/")
-def read_root():
-    return {"message": "Welcome to MissAV Qdrant API"}
-
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
@@ -29,12 +14,11 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    # Using 'main:app' string allows uvicorn to properly handle reloading
-    # reload_dirs ensures that changes in the 'app' folder trigger a restart
+    # Point to the app variable inside app/server.py
     uvicorn.run(
-        "main:app",
+        "app.server:app",
         host=args.host,
         port=args.port,
         reload=True,
-        reload_dirs=["app", "routes"],
+        reload_dirs=["app"],
     )
