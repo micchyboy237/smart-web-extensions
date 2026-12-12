@@ -604,13 +604,16 @@
                         >
                           <i data-lucide="play" class="h-3 w-3"></i> Preview
                         </button>
-                        <button
-                          @click.stop="searchSimilar(v.video_id)"
+
+                        <a
+                          :href="`?similar_to=${v.video_id.toLowerCase()}`"
+                          @click.prevent="searchSimilar(v.video_id)"
                           class="grid h-7 w-7 place-items-center rounded-full bg-violet-500/80 text-white ring-1 ring-violet-400/50 transition hover:bg-violet-500 hover:ring-violet-400"
                           title="Find similar videos"
                         >
                           <i data-lucide="sparkles" class="h-3.5 w-3.5"></i>
-                        </button>
+                        </a>
+
                         <a
                           :href="v.url"
                           target="_blank"
