@@ -25,7 +25,9 @@ class EmbeddingService:
         if EMBED_QUERY_PREFIX:
             query = f"{EMBED_QUERY_PREFIX}{query}"
 
-        result_batch = jet_embed(text=[query], model=EMBED_MODEL, return_format="list")
+        result_batch = jet_embed(
+            text=[query], model=EMBED_MODEL, return_format="list", show_progress=False
+        )
         if not result_batch:
             raise ValueError("Embedding function returned empty result")
 
