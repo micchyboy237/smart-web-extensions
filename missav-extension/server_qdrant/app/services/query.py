@@ -66,6 +66,8 @@ class QueryService:
                 )
             )
             final_query = models.FusionQuery(fusion=models.Fusion.RRF)
+            # For hybrid, we usually don't set 'using' at the root,
+            # BUT if MMR is used, we MUST specify a vector for diversity calculation.
             using_vector = self.dense_vector_name
         else:
             raise ValueError(f"Unknown search mode: {mode}")
@@ -75,35 +77,19 @@ class QueryService:
             diversity = mmr_params.get("diversity", 0.5)
             candidates_limit = mmr_params.get("candidates_limit", 100)
 
-            if mode == "hybrid":
-                dense_vector = self.embedding_service.embed_query(query)
-                mmr_query = models.NearestQuery(
-                    nearest=dense_vector,
-                    mmr=models.Mmr(
-                        diversity=diversity, candidates_limit=candidates_limit
-                    ),
-                )
-                final_query = mmr_query
-            else:
-                if isinstance(final_query, list):
-                    mmr_query = models.NearestQuery(
-                        nearest=final_query,
-                        mmr=models.Mmr(
-                            diversity=diversity, candidates_limit=candidates_limit
-                        ),
-                    )
-                else:
-                    console.print(
-                        "[yellow]MMR is primarily designed for dense vector diversity. Applying with dense embedding.[/yellow]"
-                    )
-                    dense_vector = self.embedding_service.embed_query(query)
-                    mmr_query = models.NearestQuery(
-                        nearest=dense_vector,
-                        mmr=models.Mmr(
-                            diversity=diversity, candidates_limit=candidates_limit
-                        ),
-                    )
-                final_query = mmr_query
+            # MMR requires a NearestQuery wrapper.
+            # We must ensure we have a dense vector for this.
+            dense_vector = self.embedding_service.embed_query(query)
+
+            mmr_query = models.NearestQuery(
+                nearest=dense_vector,
+                mmr=models.Mmr(diversity=diversity, candidates_limit=candidates_limit),
+            )
+            final_query = mmr_query
+
+            # CRITICAL FIX: Ensure using_vector is set for MMR
+            # If it was hybrid, we already set it above. If it was sparse, we override it to dense for MMR.
+            using_vector = self.dense_vector_name
 
         # Request one extra item to determine if there is a next page
         search_limit = limit + 1
@@ -112,8 +98,10 @@ class QueryService:
             collection_name=self.collection_name,
             prefetch=prefetches if prefetches else None,
             query=final_query,
-            using=using_vector if mode != "hybrid" else None,
-            query_filter=search_filter if mode != "hybrid" else None,
+            using=using_vector,  # Explicitly pass the vector name
+            query_filter=search_filter
+            if mode != "hybrid" and not (mmr_params and mmr_params.get("enabled"))
+            else None,
             limit=search_limit,
             offset=offset,
             with_payload=with_payload,
