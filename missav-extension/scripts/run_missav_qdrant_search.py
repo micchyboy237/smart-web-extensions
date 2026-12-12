@@ -193,7 +193,7 @@ def main():
     parser.add_argument(
         "--queries",
         nargs="+",
-        default=["wife cuckold", "mother son", "uncensored"],
+        default=["wife cuckold", "mother son"],
         help="List of search queries",
     )
     parser.add_argument(
