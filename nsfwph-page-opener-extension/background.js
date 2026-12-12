@@ -179,8 +179,8 @@ async function handleCheckAndOpen(message) {
  * 0. Check date filter first - Close tab if older than Days Back Filter
  * 1. No Reaction + Auto-React Enabled -> Trigger Reaction & Wait -> Re-evaluate
  * 2. Has Reaction -> Close tab (already interacted)
- * 3. No Reaction + (Has Video OR Has Iframe) -> Keep tab open (media content)
- * 4. No Reaction + No Media -> Close tab (considered "useless"/empty)
+ * 3. No Reaction + Has Media INSIDE BBCode Blocks -> Keep tab open
+ * 4. No Reaction + No Media INSIDE BBCode Blocks -> Close tab (considered "useless")
  */
 async function checkAndCloseIfReacted(tabId, url) {
   try {
@@ -203,63 +203,57 @@ async function checkAndCloseIfReacted(tabId, url) {
 
     // Helper to perform the actual content check
     const performContentCheck = async () => {
-      const results = await chrome.scripting.executeScript({
-        target: { tabId: tabId },
-        func: () => {
-          let threadTimestamp = null;
-          const timeElement = document.querySelector("time[data-timestamp]");
-          if (timeElement && timeElement.dataset.timestamp) {
-            threadTimestamp = parseInt(timeElement.dataset.timestamp, 10);
-          }
-
-          // Check for Video elements
-          const videoElements = document.querySelectorAll("video");
-          const hasVideoElement = videoElements.length > 0;
-
-          // Check for Iframe elements (often used for embedded videos)
-          const iframeElements = document.querySelectorAll("iframe");
-          const hasIframe = iframeElements.length > 0;
-
-          // Check for Reactions
-          const mainPost =
-            document.querySelector(".js-post:first-of-type") ||
-            document.querySelector(".message:first-of-type");
-
-          let hasReaction = false;
-          if (mainPost) {
-            if (mainPost.querySelector("a.reaction.has-reaction")) {
-              hasReaction = true;
+      try {
+        const results = await chrome.scripting.executeScript({
+          target: { tabId: tabId },
+          func: () => {
+            let threadTimestamp = null;
+            const timeElement = document.querySelector("time[data-timestamp]");
+            if (timeElement && timeElement.dataset.timestamp) {
+              threadTimestamp = parseInt(timeElement.dataset.timestamp, 10);
             }
-            // Fallback check for specific reaction buttons that might not have 'has-reaction' class yet
-            if (!hasReaction) {
-              const btn = mainPost.querySelector(
-                'a.reaction[data-xf-init="reaction"]',
-              );
-              if (btn && !btn.classList.contains("reaction--imageHidden")) {
-                // Note: In some XF versions, unreacted buttons don't have specific classes
-                // other than being present. We assume if we found a button, we can react.
-                // But for "Has Reaction" status, we strictly look for .has-reaction or similar active state.
-                // For this logic, we stick to the explicit 'has-reaction' class or data attribute if available.
-                // If the site uses a different method, this might need adjustment.
-                // Let's assume standard XF: .has-reaction is the key.
+
+            // Check for Reactions
+            const mainPost =
+              document.querySelector(".js-post:first-of-type") ||
+              document.querySelector(".message:first-of-type");
+
+            let hasReaction = false;
+            if (mainPost) {
+              if (mainPost.querySelector("a.reaction.has-reaction")) {
+                hasReaction = true;
               }
             }
-          }
 
-          return {
-            threadTimestamp: threadTimestamp,
-            hasReaction: hasReaction,
-            hasVideo: hasVideoElement,
-            hasIframe: hasIframe,
-            pageTitle: document.title,
-          };
-        },
-      });
+            // ✅ NEW: Check for Video/Iframe ONLY within BBCode Blocks
+            const bbCodeBlocks = document.querySelectorAll(".bbCodeBlock");
+            let hasMediaInBbCode = false;
 
-      if (results && results[0] && results[0].result) {
-        return results[0].result;
+            bbCodeBlocks.forEach((block) => {
+              if (
+                block.querySelector("video") ||
+                block.querySelector("iframe")
+              ) {
+                hasMediaInBbCode = true;
+              }
+            });
+
+            return {
+              threadTimestamp: threadTimestamp,
+              hasReaction: hasReaction,
+              hasMediaInBbCode: hasMediaInBbCode,
+            };
+          },
+        });
+
+        if (results && results[0] && results[0].result) {
+          return results[0].result;
+        }
+        return null;
+      } catch (e) {
+        logError(`💥 [AUTO-CLOSE] Error in performContentCheck:`, e.message);
+        return null;
       }
-      return null;
     };
 
     // Initial Check
@@ -273,8 +267,7 @@ async function checkAndCloseIfReacted(tabId, url) {
 
     log(`📋 [AUTO-CLOSE] Initial detection:`, {
       hasReaction: checkResult.hasReaction,
-      hasVideo: checkResult.hasVideo,
-      hasIframe: checkResult.hasIframe,
+      hasMediaInBbCode: checkResult.hasMediaInBbCode,
     });
 
     // --- Step 0: Date Filter ---
@@ -314,7 +307,6 @@ async function checkAndCloseIfReacted(tabId, url) {
       });
 
       // Wait for reaction to process and DOM to update
-      // We use a progressive wait strategy to handle slow connections
       let reactionDetected = false;
       const maxRetries = 5;
       const retryDelay = 1000; // 1 second between retries
@@ -350,18 +342,14 @@ async function checkAndCloseIfReacted(tabId, url) {
       return;
     }
 
-    // If no reaction: Check for media content
-    const hasMedia = checkResult.hasVideo || checkResult.hasIframe;
-
-    if (hasMedia) {
-      log(
-        `✅ [AUTO-CLOSE] DECISION: KEEP_OPEN | Reason: HAS_MEDIA (Video/Iframe)`,
-      );
+    // If no reaction: Check for media content INSIDE BBCode blocks
+    if (checkResult.hasMediaInBbCode) {
+      log(`✅ [AUTO-CLOSE] DECISION: KEEP_OPEN | Reason: HAS_MEDIA_IN_BBCODE`);
       // Keep tab open
     } else {
-      // No reaction, no video, no iframe -> Considered "Useless"
+      // No reaction, no media in BBCode -> Considered "Useless"
       log(
-        `🚫 [AUTO-CLOSE] DECISION: CLOSE | Reason: USELESS (No reaction, no media)`,
+        `🚫 [AUTO-CLOSE] DECISION: CLOSE | Reason: USELESS (No reaction, no media in BBCode)`,
       );
       chrome.tabs.remove(tabId);
     }
@@ -371,6 +359,7 @@ async function checkAndCloseIfReacted(tabId, url) {
     logWarn(`⚠️ [AUTO-CLOSE] Keeping tab ${tabId} open due to error.`);
   }
 }
+
 // ============================================================
 // URL NORMALIZATION
 // ============================================================

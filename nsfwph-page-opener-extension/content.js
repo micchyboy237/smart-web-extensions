@@ -288,7 +288,13 @@
   // ============================================================
   async function checkAndOpenTab(url) {
     log("📡 [REQ] Sending CHECK_AND_OPEN to background:", url);
-    // ✅ NEW: Extract thread start date if on a thread page
+
+    // ✅ SAFETY CHECK: Ensure chrome.runtime is available
+    if (!chrome || !chrome.runtime || !chrome.runtime.sendMessage) {
+      logWarn("⚠️ [REQ] chrome.runtime not available. Skipping message send.");
+      return { opened: false, error: "Extension context not ready" };
+    }
+
     let threadTimestamp = null;
     if (isThreadsPage()) {
       const timeEl = document.querySelector(".p-body-header time.u-dt");
@@ -297,35 +303,54 @@
         log(`📅 Found thread timestamp in header: ${threadTimestamp}`);
       }
     }
+
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage(
-        {
-          type: "CHECK_AND_OPEN",
-          url,
-          threadTimestamp, // ✅ NEW: Pass timestamp to background
-        },
-        (response) => {
-          if (chrome.runtime.lastError) {
-            logWarn("📡 Message error:", chrome.runtime.lastError.message);
-            resolve({ opened: false, error: chrome.runtime.lastError.message });
-          } else {
-            log("📡 [RES] Response received:", response);
-            resolve(
-              response || {
+      try {
+        chrome.runtime.sendMessage(
+          {
+            type: "CHECK_AND_OPEN",
+            url,
+            threadTimestamp,
+          },
+          (response) => {
+            if (chrome.runtime.lastError) {
+              logWarn("📡 Message error:", chrome.runtime.lastError.message);
+              resolve({
                 opened: false,
-                error: "No response from background",
-              },
-            );
-          }
-        },
-      );
+                error: chrome.runtime.lastError.message,
+              });
+            } else {
+              log("📡 [RES] Response received:", response);
+              resolve(
+                response || {
+                  opened: false,
+                  error: "No response from background",
+                },
+              );
+            }
+          },
+        );
+      } catch (e) {
+        logError("❌ Failed to send message:", e);
+        resolve({ opened: false, error: e.message });
+      }
     });
   }
+
   async function getStats() {
+    if (!chrome || !chrome.runtime || !chrome.runtime.sendMessage) {
+      return {};
+    }
+
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage({ type: "GET_STATS" }, (response) => {
-        resolve(response || {});
-      });
+      try {
+        chrome.runtime.sendMessage({ type: "GET_STATS" }, (response) => {
+          resolve(response || {});
+        });
+      } catch (e) {
+        logError("❌ Failed to get stats:", e);
+        resolve({});
+      }
     });
   }
   // ============================================================
