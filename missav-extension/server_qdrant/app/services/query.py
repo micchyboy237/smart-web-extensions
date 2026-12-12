@@ -1,3 +1,4 @@
+# Jet_Apps/web-extensions/smart-web-extensions/missav-extension/server_qdrant/app/services/query.py
 from typing import Dict, List, Optional, Tuple
 
 from app.config import settings
@@ -66,9 +67,8 @@ class QueryService:
                 )
             )
             final_query = models.FusionQuery(fusion=models.Fusion.RRF)
-            # For hybrid, we usually don't set 'using' at the root,
-            # BUT if MMR is used, we MUST specify a vector for diversity calculation.
-            using_vector = self.dense_vector_name
+            # CRITICAL FIX: Fusion queries cannot use the 'using' field
+            using_vector = None
         else:
             raise ValueError(f"Unknown search mode: {mode}")
 
@@ -87,8 +87,7 @@ class QueryService:
             )
             final_query = mmr_query
 
-            # CRITICAL FIX: Ensure using_vector is set for MMR
-            # If it was hybrid, we already set it above. If it was sparse, we override it to dense for MMR.
+            # If MMR is used, we MUST specify a vector for diversity calculation
             using_vector = self.dense_vector_name
 
         # Request one extra item to determine if there is a next page
@@ -98,7 +97,7 @@ class QueryService:
             collection_name=self.collection_name,
             prefetch=prefetches if prefetches else None,
             query=final_query,
-            using=using_vector,  # Explicitly pass the vector name
+            using=using_vector,  # Explicitly pass the vector name (or None for Fusion)
             query_filter=search_filter
             if mode != "hybrid" and not (mmr_params and mmr_params.get("enabled"))
             else None,
