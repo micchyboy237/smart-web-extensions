@@ -90,6 +90,24 @@
               >/</kbd
             >
           </div>
+
+          <!-- Search Mode Selector (Only visible in standard search mode) -->
+          <div
+            x-show="mode !== 'similarity'"
+            class="hidden sm:flex items-center gap-1"
+          >
+            <select
+              x-model="searchMode"
+              @change="setSearchMode(searchMode)"
+              class="rounded-lg border border-white/10 bg-ink-800 py-2 pl-3 pr-8 text-xs font-medium text-slate-300 focus:border-accent-500/60 focus:outline-none cursor-pointer"
+              title="Search Algorithm"
+            >
+              <option value="hybrid">Hybrid</option>
+              <option value="dense">Semantic</option>
+              <option value="sparse">Keyword</option>
+            </select>
+          </div>
+
           <button
             type="submit"
             class="hidden items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2.5 text-sm font-semibold text-ink-950 shadow-glow transition hover:bg-accent-400 active:scale-[.98] sm:flex"
@@ -418,6 +436,12 @@
                     x-show="lastTook != null"
                     class="text-slate-600"
                     x-text="` · ${lastTook?.toFixed(0)} ms`"
+                  ></span>
+                  <!-- Show current search mode indicator -->
+                  <span
+                    x-show="mode !== 'similarity'"
+                    class="ml-2 text-[10px] uppercase tracking-wider text-slate-600 border border-white/5 px-1.5 rounded"
+                    x-text="searchMode"
                   ></span>
                 </span>
               </p>

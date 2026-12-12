@@ -1,5 +1,5 @@
 function app() {
-  const API = "http://localhost:8000"; // Updated to match new server port/default
+  const API = "http://localhost:8000";
   const PAGE_SIZE = 20;
   const DIVERSITY_LEVELS = { off: 0, low: 0.25, medium: 0.5, high: 0.8 };
   function formatCount(num) {
@@ -21,8 +21,9 @@ function app() {
     query: "",
     lastQuery: "",
     similarityTarget: "", // Store the video_id we're searching similar to
+    searchMode: "hybrid", // New state for search algorithm: hybrid, dense, sparse
     items: [],
-    offset: 0, // Changed from cursor to offset
+    offset: 0,
     exhausted: false,
     loading: false,
     online: true,
@@ -243,6 +244,11 @@ function app() {
         this.lastQuery = this.query;
         this.similarityTarget = "";
       }
+
+      // Load search algorithm mode
+      const sm = p.get("sm");
+      this.searchMode = sm === "dense" || sm === "sparse" ? sm : "hybrid";
+
       // Load common filters
       this.filters.code = p.get("code") || "";
       this.filters.from = p.get("from") || "";
@@ -263,6 +269,11 @@ function app() {
         p.set("similar_to", this.similarityTarget);
       } else if (this.lastQuery) {
         p.set("q", this.lastQuery);
+      }
+
+      // Add search mode if not default (hybrid) and not in similarity mode
+      if (this.mode !== "similarity" && this.searchMode !== "hybrid") {
+        p.set("sm", this.searchMode);
       }
 
       if (this.filters.code) p.set("code", this.filters.code);
@@ -286,6 +297,11 @@ function app() {
       this.lastQuery = q;
       this.similarityTarget = "";
       this.syncURL(true);
+      this.refetch();
+    },
+    setSearchMode(mode) {
+      this.searchMode = mode;
+      this.syncURL();
       this.refetch();
     },
     searchSimilar(videoId) {
@@ -571,7 +587,7 @@ function app() {
       const body = {
         query: this.lastQuery || "",
         limit: PAGE_SIZE,
-        mode: "hybrid", // Default to hybrid
+        mode: this.searchMode, // Use selected search mode
         include_codes:
           this._codeList().length > 0 ? this._codeList() : undefined,
         payload_fields: [

@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel
 
@@ -26,13 +26,13 @@ class SearchRequest(BaseSearchRequest):
     """Text-based search request."""
 
     query: str
-    mode: str = "hybrid"
+    mode: Literal["hybrid", "dense", "sparse"] = "hybrid"
 
 
 class SimilaritySearchRequest(BaseSearchRequest):
     """Video ID-based similarity search request."""
 
-    video_id: str  # Format: "<code>-<episode>" e.g., "siro-001"
+    video_id: str
 
 
 class VideoResponse(BaseModel):
