@@ -21,13 +21,17 @@ class QueryService:
     def _get_point_id_by_video_id(self, video_id: str) -> Optional[str]:
         """Retrieve the Qdrant point ID using the video_id from payload."""
         try:
+            # Normalize to lowercase to ensure consistent matching
+            normalized_video_id = video_id.lower()
+
             # Search for the point with matching video_id in payload
             results = self.client.scroll(
                 collection_name=self.collection_name,
                 scroll_filter=models.Filter(
                     must=[
                         models.FieldCondition(
-                            key="video_id", match=models.MatchValue(value=video_id)
+                            key="video_id",
+                            match=models.MatchValue(value=normalized_video_id),
                         )
                     ]
                 ),
@@ -137,6 +141,7 @@ class QueryService:
     ) -> Tuple[List[Dict], Optional[int]]:
         """Search for similar items using a video_id (maps to point ID internally)."""
         # First, get the actual Qdrant point ID from the video_id
+        # Normalization happens inside _get_point_id_by_video_id
         point_id = self._get_point_id_by_video_id(video_id)
 
         if not point_id:

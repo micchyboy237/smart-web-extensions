@@ -234,8 +234,9 @@ function app() {
       const similarTo = p.get("similar_to");
       if (similarTo) {
         this.mode = "similarity";
-        this.similarityTarget = similarTo;
-        this.lastQuery = similarTo;
+        // Normalize to lowercase immediately upon hydration
+        this.similarityTarget = similarTo.toLowerCase();
+        this.lastQuery = this.similarityTarget;
         this.query = "";
       } else {
         // Standard Search Mode
@@ -266,7 +267,8 @@ function app() {
 
       // Use either similar_to or q depending on mode
       if (this.mode === "similarity" && this.similarityTarget) {
-        p.set("similar_to", this.similarityTarget);
+        // Ensure lowercase in URL
+        p.set("similar_to", this.similarityTarget.toLowerCase());
       } else if (this.lastQuery) {
         p.set("q", this.lastQuery);
       }
@@ -308,12 +310,16 @@ function app() {
       // Use the video_id for similarity search via dedicated endpoint
       this.clearPreviews();
       this.mode = "similarity";
-      this.similarityTarget = videoId;
-      this.lastQuery = videoId;
+      // Normalize to lowercase before storing
+      this.similarityTarget = videoId.toLowerCase();
+      this.lastQuery = this.similarityTarget;
       this.query = ""; // Clear the search input
       this.syncURL(true);
       this.refetch();
-      this.toast("info", `Finding videos similar to ${videoId}...`);
+      this.toast(
+        "info",
+        `Finding videos similar to ${this.similarityTarget}...`,
+      );
     },
     setDiversity(level) {
       if (!(level in DIVERSITY_LEVELS)) return;
@@ -547,7 +553,8 @@ function app() {
       if (this.mode === "similarity") {
         // Similarity search using video_id
         const body = {
-          video_id: this.similarityTarget,
+          // Ensure lowercase in API request
+          video_id: this.similarityTarget.toLowerCase(),
           limit: PAGE_SIZE,
           include_codes:
             this._codeList().length > 0 ? this._codeList() : undefined,
