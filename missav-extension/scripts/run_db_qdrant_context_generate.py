@@ -3,7 +3,7 @@ Generate Qdrant Collection Context for RAG
 
 This script connects to the Qdrant instance, inspects the 'jav_videos' collection,
 and generates a comprehensive markdown context file including schema, configuration,
-and sample data. This file can be used to provide context to LLMs for generating
+and optionally sample data. This file can be used to provide context to LLMs for generating
 accurate Qdrant queries.
 
 Usage:
@@ -42,7 +42,13 @@ def parse_args() -> argparse.Namespace:
         "--samples",
         type=int,
         default=3,
-        help="Number of sample records to include",
+        help="Number of sample records to include (if --include-samples is set)",
+    )
+    parser.add_argument(
+        "--include-samples",
+        action="store_true",
+        default=False,
+        help="Include sample data in the generated context",
     )
     return parser.parse_args()
 
@@ -63,6 +69,7 @@ def main():
         # Configure settings
         settings = QdrantContextSettings(
             sample_rows=args.samples,
+            include_samples=args.include_samples,
             include_vector_stats=True,
             include_payload_schema=True,
             include_hnsw_config=True,
