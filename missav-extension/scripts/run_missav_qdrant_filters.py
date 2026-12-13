@@ -11,8 +11,9 @@ Usage:
 python run_missav_qdrant_filters.py
 """
 
-import datetime
+from datetime import datetime, timedelta
 
+from jet.db.qdrant.config import QDRANT_URL
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
     DatetimeRange,
@@ -25,7 +26,7 @@ from qdrant_client.models import (
 
 def connect_to_qdrant():
     """Connect to the local Qdrant instance."""
-    client = QdrantClient(url="http://192.168.68.150:6333")
+    client = QdrantClient(url=QDRANT_URL)
     collections = client.get_collections()
     collection_names = [c.name for c in collections.collections]
     if "jav_videos" not in collection_names:
@@ -120,10 +121,10 @@ def example_3_genre_contains_filter(client):
     print("EXAMPLE 3: Filter by Specific Genres")
     print("=" * 60)
 
-    # Find videos that have BOTH "Hd" AND "Big Breasts"
+    # Find videos that have BOTH "Mature Woman" AND "Big Breasts"
     genre_filter = Filter(
         must=[
-            FieldCondition(key="genres", match=MatchAny(any=["Hd"])),
+            FieldCondition(key="genres", match=MatchAny(any=["Mature Woman"])),
             FieldCondition(key="genres", match=MatchAny(any=["Big Breasts"])),
         ]
     )
@@ -136,7 +137,7 @@ def example_3_genre_contains_filter(client):
         with_vectors=False,
     )
 
-    print(f"\n🔍 Searching for videos with genres: ['Hd', 'Big Breasts']")
+    print(f"\n🔍 Searching for videos with genres: ['Mature Woman', 'Big Breasts']")
     print("-" * 40)
 
     if results.points:
@@ -157,7 +158,7 @@ def example_4_recent_releases_filter(client):
     print("EXAMPLE 4: Filter by Recent Release Date")
     print("=" * 60)
 
-    six_months_ago = datetime.datetime.now() - datetime.timedelta(days=180)
+    six_months_ago = datetime.now() - timedelta(days=180)
 
     date_filter = Filter(
         must=[
@@ -274,19 +275,20 @@ def example_7_complex_combined_filter(client):
     """
     Example 7: Complex Combined Filter
     Use Case: Find recent videos from a specific studio that have a specific genre.
-    Logic: (Studio == 'cus') AND (Genre contains 'Amateur') AND (Released in last year)
+    Logic: (Studio == 'jukd') AND (Genre contains 'Mature Woman') AND (Released in 2010)
     """
     print("\n" + "=" * 60)
     print("EXAMPLE 7: Complex Combined Filter")
     print("=" * 60)
 
-    one_year_ago = datetime.datetime.now() - datetime.timedelta(days=365)
+    # Using ISO format string converted to datetime object
+    since_date = datetime.fromisoformat("2010-01-01T00:00:00+00:00")
 
     complex_filter = Filter(
         must=[
-            FieldCondition(key="code", match=MatchValue(value="cus")),
-            FieldCondition(key="genres", match=MatchAny(any=["Hd"])),
-            FieldCondition(key="release_date", range=DatetimeRange(gte=one_year_ago)),
+            FieldCondition(key="code", match=MatchValue(value="jukd")),
+            FieldCondition(key="genres", match=MatchAny(any=["Mature Woman"])),
+            FieldCondition(key="release_date", range=DatetimeRange(lte=since_date)),
         ]
     )
 
@@ -298,7 +300,7 @@ def example_7_complex_combined_filter(client):
         with_vectors=False,
     )
 
-    print(f"\n🔍 Searching for: Studio='cus' + Genre='Amateur' + Recent")
+    print(f"\n🔍 Searching for: Studio='jukd' + Genre='Amateur' + Recent")
     print("-" * 40)
 
     if results.points:
@@ -309,14 +311,12 @@ def example_7_complex_combined_filter(client):
             )
     else:
         print(f"  ❌ No videos matched this complex criteria")
-        print(f"  💡 Trying a broader search: Studio='cus' + Recent (ignoring genre)")
+        print(f"  💡 Trying a broader search: Studio='jukd' + Recent (ignoring genre)")
 
         broader_filter = Filter(
             must=[
-                FieldCondition(key="code", match=MatchValue(value="cus")),
-                FieldCondition(
-                    key="release_date", range=DatetimeRange(gte=one_year_ago)
-                ),
+                FieldCondition(key="code", match=MatchValue(value="jukd")),
+                FieldCondition(key="release_date", range=DatetimeRange(gte=since_date)),
             ]
         )
 
@@ -329,7 +329,7 @@ def example_7_complex_combined_filter(client):
         )
 
         if broader_results.points:
-            print(f"  ℹ️  Found {len(broader_results.points)} recent 'cus' videos:")
+            print(f"  ℹ️  Found {len(broader_results.points)} recent 'jukd' videos:")
             for point in broader_results.points:
                 payload = point.payload
                 print(
@@ -337,7 +337,7 @@ def example_7_complex_combined_filter(client):
                 )
                 print(f"       Genres: {', '.join(payload.get('genres', [])[:3])}")
         else:
-            print(f"  ❌ No recent 'cus' videos found at all.")
+            print(f"  ❌ No recent 'jukd' videos found at all.")
 
 
 def main():
