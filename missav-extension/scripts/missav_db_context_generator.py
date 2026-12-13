@@ -12,7 +12,7 @@ if __name__ == "__main__":
 
     context = generate_rag_context(DB_PATH)
 
-    output_file = OUTPUT_DIR / "chroma_db_context.txt"
+    output_file = OUTPUT_DIR / "chroma_db_context.md"
     with open(output_file, "w") as f:
         f.write(context)
 

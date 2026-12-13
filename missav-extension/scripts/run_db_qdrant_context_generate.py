@@ -1,39 +1,98 @@
+"""
+Generate Qdrant Collection Context for RAG
+
+This script connects to the Qdrant instance, inspects the 'jav_videos' collection,
+and generates a comprehensive markdown context file including schema, configuration,
+and sample data. This file can be used to provide context to LLMs for generating
+accurate Qdrant queries.
+
+Usage:
+    python run_db_qdrant_context_generate.py
+"""
+
 import argparse
 from pathlib import Path
 
-from jet.db.metadata.qdrant_context_generator import generate_rag_context
+from jet.db.metadata.qdrant_context_generator import (
+    QdrantContextGenerator,
+    QdrantContextSettings,
+)
+from jet.db.qdrant.config import QDRANT_URL
+from qdrant_client import QdrantClient
 
-OUTPUT_DIR = Path(__file__).parent / "data"
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+COLLECTION_NAME = "jav_videos"
+OUTPUT_DIR = Path(__file__).parent / "generated" / "qdrant_context"
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Generate RAG context from a PostgreSQL database schema."
+    parser = argparse.ArgumentParser(description="Generate Qdrant collection context")
+    parser.add_argument(
+        "--collection",
+        type=str,
+        default=COLLECTION_NAME,
+        help=f"Name of the collection to inspect (default: {COLLECTION_NAME})",
     )
     parser.add_argument(
-        "-t",
-        "--tables",
-        nargs="+",
-        default=None,
-        metavar="TABLE",
-        help="One or more table names to filter by. If omitted, all tables are used.",
+        "--output-dir",
+        type=str,
+        default=str(OUTPUT_DIR),
+        help="Directory to save the generated context file",
+    )
+    parser.add_argument(
+        "--samples",
+        type=int,
+        default=3,
+        help="Number of sample records to include",
     )
     return parser.parse_args()
 
 
-if __name__ == "__main__":
+def main():
     args = parse_args()
 
-    CONNECTION_STRING = "postgresql://jethroestrada:@localhost:5432/missav_db1"
+    # Setup Output Directory
+    output_path = Path(args.output_dir)
+    output_path.mkdir(parents=True, exist_ok=True)
 
-    context = generate_rag_context(
-        CONNECTION_STRING, schema="public", tables_filter=args.tables
-    )
+    print(f"Connecting to Qdrant at {QDRANT_URL}...")
+    client = QdrantClient(url=QDRANT_URL)
 
-    output_file = OUTPUT_DIR / "missav_db_context.txt"
-    with open(output_file, "w") as f:
-        f.write(context)
+    try:
+        print(f"Inspecting collection: {args.collection}")
 
-    print(f"\nPreview (first 2000 chars):\n{context[:2000]}...")
-    print(f"\n✓ Context saved to {output_file}")
+        # Configure settings
+        settings = QdrantContextSettings(
+            sample_rows=args.samples,
+            include_vector_stats=True,
+            include_payload_schema=True,
+            include_hnsw_config=True,
+            include_optimizer_config=False,  # Keep it concise for RAG
+            include_cluster_info=False,
+        )
+
+        generator = QdrantContextGenerator(
+            client=client,
+            collection_name=args.collection,
+            settings=settings,
+        )
+
+        context_content = generator.generate_context()
+
+        # Save to file
+        output_file = output_path / f"{args.collection}_context.md"
+        with open(output_file, "w", encoding="utf-8") as f:
+            f.write(context_content)
+
+        print(f"\n✅ Context generated successfully!")
+        print(f"📄 Saved to: {output_file}")
+        print(f"📊 Size: {len(context_content)} characters")
+
+    except Exception as e:
+        print(f"\n❌ Error generating context: {e}")
+        raise
+    finally:
+        client.close()
+
+
+if __name__ == "__main__":
+    main()

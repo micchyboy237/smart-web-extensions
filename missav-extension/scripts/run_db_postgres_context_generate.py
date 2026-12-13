@@ -31,7 +31,7 @@ if __name__ == "__main__":
         CONNECTION_STRING, schema="public", tables_filter=args.tables
     )
 
-    output_file = OUTPUT_DIR / "missav_db_context.txt"
+    output_file = OUTPUT_DIR / "missav_db_context.md"
     with open(output_file, "w") as f:
         f.write(context)
 
