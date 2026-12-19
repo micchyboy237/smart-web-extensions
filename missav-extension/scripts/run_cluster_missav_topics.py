@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 from typing import Dict, List, Optional, TypedDict
 
+from jet.adapters.llama_cpp.chunking_utils import truncate_texts
 from jet.adapters.llama_cpp.cluster_utils.clusterer import (
     NOISE_KEY,
     DetailedAnalysis,
@@ -14,10 +15,11 @@ from jet.adapters.llama_cpp.cluster_utils.clusterer import (
 )
 from jet.adapters.llama_cpp.config import (
     EMBED_DOC_PREFIX,
-    EMBED_MODEL,
+    EMBED_MODEL_LG,
     EMBED_QUERY_PREFIX,
 )
-from jet.adapters.turftopic.missav import get_missav_videos_by_code_videos
+from jet.adapters.llama_cpp.embed_utils import embed
+from jet.adapters.turftopic.missav import get_missav_video_records_by_code
 from jet.logger import logger
 from jet.wordnet.histogram import TextAnalysis
 
@@ -165,12 +167,10 @@ def get_args():
         description="Extract topics from video descriptions."
     )
     parser.add_argument(
-        "-c",
-        "--code",
-        type=str,
-        nargs="+",
-        default=None,
-        help="List of codes to filter missav videos on (e.g. -c ssni ssis snis). Defaults to from jet.adapters.turftopic.missav import get_missav_videos_by_code_videos default when omitted.",
+        "code",
+        # type=str,
+        nargs="*",
+        help="List of codes to filter missav videos on (e.g. ssni ssis snis).",
     )
     parser.add_argument(
         "-l",
@@ -199,19 +199,35 @@ def get_args():
         action="store_true",
         help="Extract similar keywords per cluster.",
     )
+    parser.add_argument(
+        "--embed-model",
+        default=EMBED_MODEL_LG,
+        help=f"Embedding model override (default: {EMBED_MODEL_LG})",
+    )
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = get_args()
-    docs, embeddings = get_missav_videos_by_code_videos(
+    records = get_missav_video_records_by_code(
         code=args.code,
         limit=args.limit,
-        include_embeddings=True,
     )
 
+    long_texts = [r.details or "" for r in records]
+
+    truncated = truncate_texts(
+        long_texts,
+        model=args.embed_model,
+        max_tokens=150,
+        strict_sentences=True,
+    )
+
+    docs = [f"{r.title}\n{text}".strip() for r, text in zip(records, truncated)]
+    embeddings = embed(docs, model=args.embed_model)
+
     clusterer = TextsClusterer(
-        model_name=EMBED_MODEL,
+        model_name=args.embed_model,
         query_prefix=EMBED_QUERY_PREFIX,
         doc_prefix=EMBED_DOC_PREFIX,
         min_cluster_size=args.min_cluster_size,
