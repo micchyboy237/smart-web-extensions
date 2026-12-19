@@ -1,3 +1,79 @@
+"""
+Cluster MissAV video titles/descriptions into semantic topics.
+
+This script fetches video records from MissAV, clusters them by semantic similarity
+using HDBSCAN with Llama.cpp embeddings, and optionally extracts keywords per cluster.
+
+Key Parameters:
+    --min-cluster-size (-s): Minimum items to form a valid cluster. Smaller groups become noise.
+    --epsilon (-e): Maximum distance between items in same cluster. Controls similarity strictness.
+    --include-details: Include truncated video details (default: titles only).
+    --extract-keywords (-k): Extract common phrases/keywords per cluster.
+
+Parameter Interaction:
+    These two parameters work together to define cluster granularity:
+    - min-cluster-size sets the minimum group size
+    - epsilon sets the maximum allowed distance within a group
+
+    Lower values = stricter/more granular clustering
+    Higher values = looser/broader clustering
+
+Usage Examples:
+
+    1. Detect rare/niche topics (many small, tight clusters):
+       python run_cluster_missav_topics.py ssni -s 2 -e 0.15
+       Effect: Creates many small clusters of very similar videos. Good for finding
+       specific sub-genres or rare patterns. Expect more outliers/noise.
+
+    2. Balanced approach (default, recommended starting point):
+       python run_cluster_missav_topics.py ssni ssis -s 5 -e 0.25
+       Effect: Moderate cluster count with reasonable coherence. Good for general
+       topic discovery. Balances sensitivity and noise reduction.
+
+    3. Find broad themes (fewer, larger clusters):
+       python run_cluster_missav_topics.py snis -s 10 -e 0.35
+       Effect: Creates fewer, larger clusters that capture broader categories.
+       Less noise, but clusters may be less coherent internally. Good for high-level
+       categorization.
+
+    4. Include video descriptions for richer context:
+       python run_cluster_missav_topics.py ssni --include-details -s 3 -e 0.2
+       Effect: Uses both title and truncated description text. May reveal patterns
+       not visible in titles alone. Descriptions are truncated to 150 tokens.
+
+    5. Extract keywords to understand cluster themes:
+       python run_cluster_missav_topics.py ssni -k --include-details
+       Effect: After clustering, identifies common phrases in each cluster.
+       Saves keywords.json with phrase coverage and frequency data.
+
+How to Use Results:
+
+    Output Files (in generated/run_cluster_missav_topics/):
+    - analysis.json: Detailed per-cluster data including all texts, probabilities,
+      silhouette scores, and consistency metrics.
+    - summary.json: High-level overview with cluster counts, sizes, and quality metrics.
+    - clusters_plot.png: 2D visualization showing cluster relationships.
+    - keywords.json: (if -k flag) Common phrases per cluster with coverage stats.
+
+    Interpreting Metrics:
+    - consistency_score (0-1): How tight/coherent the cluster is. >0.7 = very tight.
+    - silhouette_score (-1 to +1): How well-separated clusters are. >0.5 = good separation.
+    - probability (0-1): Confidence that an item belongs to its cluster. <0.3 = borderline.
+
+    Use Cases:
+    - Content categorization: Group videos by theme for better organization
+    - Trend detection: Identify emerging patterns or popular sub-genres
+    - Quality control: Find outlier videos that don't fit any category
+    - Keyword extraction: Discover common descriptors for SEO or tagging
+
+    Tuning Tips:
+    - Start with defaults (-s 5 -e 0.25), then adjust based on results
+    - If too many outliers: increase epsilon or decrease min-cluster-size
+    - If clusters seem too broad: decrease epsilon or increase min-cluster-size
+    - Check consistency_score: low values (<0.5) suggest clusters need tightening
+    - Use --include-details when titles alone don't provide enough context
+"""
+
 import argparse
 import json
 import math
