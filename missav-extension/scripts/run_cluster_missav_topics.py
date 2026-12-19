@@ -204,6 +204,11 @@ def get_args():
         default=EMBED_MODEL_LG,
         help=f"Embedding model override (default: {EMBED_MODEL_LG})",
     )
+    parser.add_argument(
+        "--include-details",
+        action="store_true",
+        help="Include truncated video details in docs (default: titles only)",
+    )
     return parser.parse_args()
 
 
@@ -214,16 +219,20 @@ if __name__ == "__main__":
         limit=args.limit,
     )
 
-    long_texts = [r.details or "" for r in records]
+    if args.include_details:
+        long_texts = [r.details or "" for r in records]
 
-    truncated = truncate_texts(
-        long_texts,
-        model=args.embed_model,
-        max_tokens=150,
-        strict_sentences=True,
-    )
+        truncated = truncate_texts(
+            long_texts,
+            model=args.embed_model,
+            max_tokens=150,
+            strict_sentences=True,
+        )
 
-    docs = [f"{r.title}\n{text}".strip() for r, text in zip(records, truncated)]
+        docs = [f"{r.title}\n{text}".strip() for r, text in zip(records, truncated)]
+    else:
+        docs = [r.title for r in records]
+
     embeddings = embed(docs, model=args.embed_model)
 
     clusterer = TextsClusterer(
