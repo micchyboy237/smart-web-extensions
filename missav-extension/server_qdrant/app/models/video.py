@@ -5,17 +5,16 @@ from pydantic import BaseModel
 
 class VideoListItem(BaseModel):
     id: str
-    # Add other fields if needed for 'full' or 'summary' views
     url: Optional[str] = None
     title: Optional[str] = None
     code: Optional[str] = None
     episode: Optional[str] = None
     video_id: Optional[str] = None
-    complete: Optional[bool] = None  # Derived field
+    complete: Optional[bool] = None
 
 
 class VideoListResponse(BaseModel):
-    items: List[Dict[str, Any]]  # Using Dict for flexibility with 'fields' param
+    items: List[Dict[str, Any]]
     count: int
 
 
@@ -29,8 +28,10 @@ class VideoIngestItem(BaseModel):
     thumbnail: Optional[str] = None
     preview: Optional[str] = None
     details: Optional[str] = None
-    release_date: Optional[str] = None  # Qdrant stores as string/datetime
+    release_date: Optional[str] = None
     genres: Optional[List[str]] = None
+    url_engsub: Optional[str] = None
+    url_uncnsrd: Optional[str] = None
 
 
 class IngestRequest(BaseModel):

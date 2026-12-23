@@ -1,3 +1,4 @@
+import uuid
 from typing import Any, Dict, List, Optional
 
 from app.config import settings
@@ -5,7 +6,7 @@ from app.models.video import VideoIngestItem
 from jet.adapters.llama_cpp.chunking_utils import truncate_texts
 from jet.adapters.llama_cpp.config import EMBED_MODEL
 from jet.adapters.llama_cpp.embed_utils import (
-    embed as jet_embed,  # Assuming jet libs are available
+    embed as jet_embed,
 )
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
@@ -32,8 +33,6 @@ class VideoManagementService:
         Supports filtering by code, completion status, and specific IDs.
         """
         must_conditions = []
-
-        # Filter by Code
         if code:
             normalized_codes = [c.lower() for c in code]
             if len(normalized_codes) == 1:
@@ -49,7 +48,6 @@ class VideoManagementService:
                     )
                 )
 
-        # Filter by Video IDs
         if video_ids:
             must_conditions.append(
                 models.FieldCondition(
@@ -57,29 +55,13 @@ class VideoManagementService:
                 )
             )
 
-        # Completion Filter Logic
-        # Complete: Has title, details, release_date, genres
-        # Incomplete: Missing any of the above
         if completion_filter == "complete":
-            # Note: Qdrant doesn't support complex AND/OR logic on payload existence easily in one go without IsEmpty/HasId
-            # We will fetch points and filter in Python if necessary, or use HasId/IsEmpty if indexed.
-            # For performance, we assume 'title' and 'details' presence indicates completeness.
-            # Ideally, you might want a boolean 'is_complete' payload field indexed.
-            # Here we'll do a broad fetch and filter if strictness is required,
-            # but for large datasets, it's better to rely on the extractor sending only valid data.
             pass
 
         query_filter = models.Filter(must=must_conditions) if must_conditions else None
 
-        # Scroll through points
         all_points = []
         next_offset = offset
-
-        # Qdrant scroll doesn't support offset efficiently for large datasets, it uses point IDs.
-        # However, for this specific use case (fetching IDs for comparison), we can use scroll.
-        # To support 'offset', we might need to fetch more and slice, or use search with dummy query.
-        # Let's use scroll for simplicity as per the extractor's usage pattern (fetching all IDs).
-
         limit_param = limit if limit else 1000
 
         while True:
@@ -87,11 +69,10 @@ class VideoManagementService:
                 collection_name=self.collection_name,
                 scroll_filter=query_filter,
                 limit=limit_param,
-                offset=next_offset,  # Note: Qdrant scroll offset is point ID based usually, but client handles it
+                offset=next_offset,
                 with_payload=True,
                 with_vectors=False,
             )
-
             points, next_offset_id = results
 
             if not points:
@@ -99,8 +80,6 @@ class VideoManagementService:
 
             for point in points:
                 payload = point.payload or {}
-
-                # Determine completeness
                 is_complete = bool(
                     payload.get("title")
                     and payload.get("details")
@@ -128,14 +107,82 @@ class VideoManagementService:
 
             if not next_offset_id:
                 break
-            # Scroll uses ID-based offset, so we pass the last ID
-            next_offset = next_offset_id
 
+            next_offset = next_offset_id
             if limit and len(all_points) >= limit:
                 all_points = all_points[:limit]
                 break
 
         return {"items": all_points, "count": len(all_points)}
+
+    def _get_existing_point_by_video_id(
+        self, video_id: str
+    ) -> Optional[Dict[str, Any]]:
+        """Retrieve existing point payload by video_id."""
+        try:
+            normalized_video_id = video_id.lower()
+            results = self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="video_id",
+                            match=models.MatchValue(value=normalized_video_id),
+                        )
+                    ]
+                ),
+                limit=1,
+                with_payload=True,
+                with_vectors=False,
+            )
+
+            if results and results[0]:
+                points = results[0] if isinstance(results[0], list) else results[0]
+                if points:
+                    point = points[0] if isinstance(points, list) else points
+                    return {"id": str(point.id), "payload": point.payload or {}}
+            return None
+        except Exception as e:
+            print(f"Error fetching existing point for video_id {video_id}: {e}")
+            return None
+
+    def _merge_payloads(
+        self, existing_payload: Dict[str, Any], new_item: VideoIngestItem
+    ) -> Dict[str, Any]:
+        """
+        Merge new item data with existing payload.
+        New non-None values override existing values.
+        Existing values are preserved if new values are None/not provided.
+        """
+        merged = existing_payload.copy()
+
+        # Map of item fields to payload keys
+        field_mapping = {
+            "url": "url",
+            "code": "code",
+            "episode": "episode",
+            "video_id": "video_id",
+            "title": "title",
+            "thumbnail": "thumbnail",
+            "preview": "preview",
+            "details": "details",
+            "release_date": "release_date",
+            "genres": "genres",
+            "url_engsub": "url_engsub",
+            "url_uncnsrd": "url_uncnsrd",
+        }
+
+        # Only update fields that are explicitly provided (not None)
+        for item_field, payload_key in field_mapping.items():
+            value = getattr(new_item, item_field, None)
+            if value is not None:
+                # Normalize specific fields
+                if payload_key in ["video_id", "code"]:
+                    merged[payload_key] = value.lower()
+                else:
+                    merged[payload_key] = value
+
+        return merged
 
     def ingest_videos(
         self, items: List[VideoIngestItem], upsert: bool = True
@@ -143,15 +190,14 @@ class VideoManagementService:
         """
         Implements POST /ingest logic.
         Embeds text and upserts points into Qdrant.
+        Ensures uniqueness by video_id by merging with existing data when available.
         """
         inserted = 0
         updated = 0
         skipped = 0
-
         points_to_upsert = []
 
         for item in items:
-            # Prepare text for embedding
             parts = []
             if item.title:
                 parts.append(item.title)
@@ -168,27 +214,36 @@ class VideoManagementService:
                 skipped += 1
                 continue
 
-            # Truncate and Embed
             try:
                 truncated = truncate_texts([text], model=EMBED_MODEL, max_tokens=500)[0]
-                # Generate Dense Vector
                 dense_vec = jet_embed(
                     [truncated], model=EMBED_MODEL, return_format="list"
                 )[0]
 
-                # Generate Sparse Vector (Qdrant BM25)
-                # Note: The migration script used models.Document(text=..., model="Qdrant/bm25")
-                # We can let Qdrant handle sparse encoding if configured, or pass raw text.
-                # Based on config, sparse vector is 'keyword_sparse'.
+                # Check if point with this video_id already exists
+                existing_point = None
+                if upsert:
+                    existing_point = self._get_existing_point_by_video_id(item.video_id)
 
-                point_id = item.id or f"jav-{item.video_id.replace('-', '')}"
+                if existing_point:
+                    # Merge new data with existing payload to preserve optional fields
+                    merged_payload = self._merge_payloads(
+                        existing_point["payload"], item
+                    )
+                    point_id = existing_point["id"]
+                    updated += 1
+                else:
+                    # Generate UUID if no custom ID provided for new items
+                    point_id = item.id if item.id else str(uuid.uuid4())
 
-                payload = item.dict(exclude_none=True)
-                # Ensure video_id is lowercase for consistency
-                if payload.get("video_id"):
-                    payload["video_id"] = payload["video_id"].lower()
-                if payload.get("code"):
-                    payload["code"] = payload["code"].lower()
+                    # Prepare payload from item
+                    merged_payload = item.dict(exclude_none=True)
+                    # Normalize case
+                    if merged_payload.get("video_id"):
+                        merged_payload["video_id"] = merged_payload["video_id"].lower()
+                    if merged_payload.get("code"):
+                        merged_payload["code"] = merged_payload["code"].lower()
+                    inserted += 1
 
                 points_to_upsert.append(
                     models.PointStruct(
@@ -199,26 +254,17 @@ class VideoManagementService:
                                 text=truncated, model="Qdrant/bm25"
                             ),
                         },
-                        payload=payload,
+                        payload=merged_payload,
                     )
                 )
+
             except Exception as e:
                 print(f"Error processing item {item.video_id}: {e}")
                 skipped += 1
 
         if points_to_upsert:
-            # Use update_points for upsert
             self.client.upsert(
                 collection_name=self.collection_name, points=points_to_upsert
             )
-            # Qdrant upsert doesn't distinguish insert/update in return value easily without checking existence first.
-            # For simplicity, we count all successful upserts as 'updated' or 'inserted' based on a prior check,
-            # or just return total processed.
-            # To be precise like the postgres version, we'd need to check existence.
-            # Here we'll approximate:
-            inserted = len(
-                points_to_upsert
-            )  # Assuming most are new or treating upsert as insert for count
-            updated = 0
 
         return {"inserted": inserted, "updated": updated, "skipped": skipped}
