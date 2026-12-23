@@ -35,7 +35,7 @@ Arguments:
 -q, --queries               List of text search queries.
 -l, --limit                 Number of results per query (default: 10).
 -m, --mode                  Search mode: 'hybrid' (default), 'dense', or 'sparse'.
--col, --collection          Collection name (default: jav_videos).
+-col, --collection          Collection name (default: jav_videos_v2).
 -ic, --include-codes        Only search within these studio codes.
 -ec, --exclude-codes        Exclude these studio codes from search/facets.
 --title-weight              Weight for title DENSE vector (default: 3.0).
@@ -73,7 +73,7 @@ shutil.rmtree(OUTPUT_DIR, ignore_errors=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Default Configuration
-DEFAULT_COLLECTION = "jav_videos"
+DEFAULT_COLLECTION = "jav_videos_v2"
 TITLE_VECTOR_NAME = "title_vector"
 DETAILS_VECTOR_NAME = "details_vector"
 TITLE_SPARSE_NAME = "title_sparse"

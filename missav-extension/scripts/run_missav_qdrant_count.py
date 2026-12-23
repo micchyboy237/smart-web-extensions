@@ -1,7 +1,7 @@
 """
 Qdrant Count Examples for JAV Videos Collection
 
-This script demonstrates various ways to count points in the 'jav_videos' collection
+This script demonstrates various ways to count points in the 'jav_videos_v2' collection
 using the Qdrant client. It covers basic counts, filtered counts by code, date ranges,
 genres, and complex combinations.
 
@@ -21,7 +21,7 @@ from qdrant_client.http.models import (
     Range,
 )
 
-COLLECTION_NAME = "jav_videos"
+COLLECTION_NAME = "jav_videos_v2"
 
 
 def connect_to_qdrant() -> QdrantClient:

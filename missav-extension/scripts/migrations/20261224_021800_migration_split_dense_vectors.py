@@ -3,9 +3,10 @@ Migration Script: Split Dense and Sparse Vectors for Weighted Search
 Date: 2026-12-24
 Goal: Create a new collection 'jav_videos_v2' with separate Title/Details vectors
 using nomic-embed-text-v1.5 (LG) and IDF-enabled sparse vectors.
-Processes data code-by-code, starting with the least populated codes.
+Supports continuation by skipping already migrated codes.
 """
 
+import argparse
 import logging
 from typing import Any, List, Tuple
 
@@ -37,8 +38,8 @@ def connect():
 
 def create_target_collection(client: QdrantClient):
     if client.collection_exists(TARGET_COLLECTION):
-        logger.info(f"Deleting existing target collection: {TARGET_COLLECTION}")
-        client.delete_collection(TARGET_COLLECTION)
+        logger.info(f"Target collection {TARGET_COLLECTION} already exists.")
+        return
 
     logger.info(f"Creating target collection: {TARGET_COLLECTION} with IDF enabled")
     client.create_collection(
@@ -89,45 +90,60 @@ def safe_join_genres(genres: Any) -> str:
         return str(genres)
 
 
-def get_sorted_codes(client: QdrantClient) -> List[Tuple[str, int]]:
+def get_source_codes(client: QdrantClient) -> List[Tuple[str, int]]:
     """Fetch all unique codes from the source collection and sort by count (ascending)."""
     logger.info(f"Fetching all unique codes from {SOURCE_COLLECTION}...")
     try:
         response = client.facet(
-            collection_name=SOURCE_COLLECTION,
-            key="code",
-            limit=50000,  # High limit to ensure we get all codes
-            exact=True,
+            collection_name=SOURCE_COLLECTION, key="code", limit=50000, exact=True
         )
-        # Extract (code, count) pairs
         code_counts = [(hit.value, hit.count) for hit in response.hits]
-
-        # Sort by count in ascending order (least count first)
         sorted_codes = sorted(code_counts, key=lambda x: x[1])
-
-        logger.info(
-            f"Found {len(sorted_codes)} unique codes. Sorted by count (ascending)."
-        )
-        if sorted_codes:
-            logger.info(
-                f"Smallest code: {sorted_codes[0][0]} ({sorted_codes[0][1]} points)"
-            )
-            logger.info(
-                f"Largest code: {sorted_codes[-1][0]} ({sorted_codes[-1][1]} points)"
-            )
-
+        logger.info(f"Found {len(sorted_codes)} unique codes in source.")
         return sorted_codes
     except Exception as e:
-        logger.error(f"Failed to fetch codes: {e}")
+        logger.error(f"Failed to fetch source codes: {e}")
         return []
 
 
-def migrate_by_code(client: QdrantClient, sorted_codes: List[Tuple[str, int]]):
+def get_target_code_counts(client: QdrantClient) -> dict:
+    """Fetch counts per code from the target collection to determine progress."""
+    if not client.collection_exists(TARGET_COLLECTION):
+        return {}
+
+    logger.info(f"Checking existing progress in {TARGET_COLLECTION}...")
+    try:
+        response = client.facet(
+            collection_name=TARGET_COLLECTION, key="code", limit=50000, exact=True
+        )
+        return {hit.value: hit.count for hit in response.hits}
+    except Exception as e:
+        logger.error(f"Failed to fetch target codes: {e}")
+        return {}
+
+
+def migrate_by_code(
+    client: QdrantClient, sorted_codes: List[Tuple[str, int]], target_counts: dict
+):
     total_migrated = 0
     total_codes = len(sorted_codes)
+    skipped_count = 0
 
-    for idx, (code, count) in enumerate(sorted_codes, 1):
-        logger.info(f"[{idx}/{total_codes}] Processing code: {code} (Count: {count})")
+    for idx, (code, source_count) in enumerate(sorted_codes, 1):
+        target_count = target_counts.get(code, 0)
+
+        # Check if code is already fully migrated
+        if target_count >= source_count:
+            skipped_count += 1
+            if idx % 10 == 0:  # Log every 10 skips to avoid spam
+                logger.info(
+                    f"[{idx}/{total_codes}] Skipped code: {code} (Already migrated: {target_count})"
+                )
+            continue
+
+        logger.info(
+            f"[{idx}/{total_codes}] Processing code: {code} (Source: {source_count}, Target: {target_count})"
+        )
 
         query_filter = models.Filter(
             must=[
@@ -225,14 +241,32 @@ def migrate_by_code(client: QdrantClient, sorted_codes: List[Tuple[str, int]]):
         else:
             logger.warning(f"⚠️ No points processed for code {code}")
 
-    logger.info(f"🎉 Migration complete. Total points migrated: {total_migrated}")
+    logger.info(
+        f"🎉 Migration complete. Total new points migrated: {total_migrated}. Skipped codes: {skipped_count}"
+    )
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Migrate JAV videos to split vectors")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Delete existing target collection and start from scratch",
+    )
+    args = parser.parse_args()
+
     client = connect()
+
+    if args.overwrite:
+        if client.collection_exists(TARGET_COLLECTION):
+            logger.info(f"--overwrite flag detected. Deleting {TARGET_COLLECTION}...")
+            client.delete_collection(TARGET_COLLECTION)
+
     create_target_collection(client)
-    sorted_codes = get_sorted_codes(client)
-    if sorted_codes:
-        migrate_by_code(client, sorted_codes)
-    else:
+
+    sorted_codes = get_source_codes(client)
+    if not sorted_codes:
         logger.error("No codes found to migrate.")
+    else:
+        target_counts = get_target_code_counts(client)
+        migrate_by_code(client, sorted_codes, target_counts)

@@ -4,7 +4,7 @@ from pathlib import Path
 from jet.db.qdrant.config import QDRANT_URL
 from qdrant_client import QdrantClient
 
-COLLECTION_NAME = "jav_videos"
+COLLECTION_NAME = "jav_videos_v2"
 
 # Setup Output Directory
 OUTPUT_DIR = Path(__file__).parent / "generated" / Path(__file__).stem

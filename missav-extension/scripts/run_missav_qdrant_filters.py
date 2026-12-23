@@ -1,7 +1,7 @@
 """
 Qdrant Filters Demo: JAV Videos Collection
 ==========================================
-This script demonstrates various filtering capabilities using the 'jav_videos' collection.
+This script demonstrates various filtering capabilities using the 'jav_videos_v2' collection.
 It covers exact matches, array containment, date ranges, exclusion logic, and null checks.
 
 Prerequisites:
@@ -31,9 +31,11 @@ def connect_to_qdrant():
     client = QdrantClient(url=QDRANT_URL)
     collections = client.get_collections()
     collection_names = [c.name for c in collections.collections]
-    if "jav_videos" not in collection_names:
-        raise Exception("Collection 'jav_videos' not found. Please ensure it exists.")
-    print("✓ Connected to Qdrant and verified 'jav_videos' collection")
+    if "jav_videos_v2" not in collection_names:
+        raise Exception(
+            "Collection 'jav_videos_v2' not found. Please ensure it exists."
+        )
+    print("✓ Connected to Qdrant and verified 'jav_videos_v2' collection")
     return client
 
 
@@ -54,7 +56,7 @@ def example_1_single_video_id_filter(client):
     )
 
     results = client.query_points(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         query_filter=video_id_filter,
         limit=1,
         with_payload=True,
@@ -92,7 +94,7 @@ def example_2_multiple_video_ids_filter(client):
     )
 
     results = client.query_points(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         query_filter=multi_id_filter,
         limit=len(target_video_ids),
         with_payload=True,
@@ -132,7 +134,7 @@ def example_3_genre_contains_filter(client):
     )
 
     results = client.query_points(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         query_filter=genre_filter,
         limit=5,
         with_payload=True,
@@ -169,7 +171,7 @@ def example_4_recent_releases_filter(client):
     )
 
     results = client.query_points(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         query_filter=date_filter,
         limit=5,
         with_payload=True,
@@ -215,7 +217,7 @@ def example_5_high_episode_count_filter(client):
     )
 
     results = client.query_points(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         query_filter=episode_filter,
         limit=5,
         with_payload=True,
@@ -255,7 +257,7 @@ def example_6_exclude_studios_filter(client):
     )
 
     results = client.query_points(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         query_filter=exclusion_filter,
         limit=5,
         with_payload=True,
@@ -295,7 +297,7 @@ def example_7_complex_combined_filter(client):
     )
 
     results = client.query_points(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         query_filter=complex_filter,
         limit=5,
         with_payload=True,
@@ -323,7 +325,7 @@ def example_7_complex_combined_filter(client):
         )
 
         broader_results = client.query_points(
-            collection_name="jav_videos",
+            collection_name="jav_videos_v2",
             query_filter=broader_filter,
             limit=3,
             with_payload=True,
@@ -359,7 +361,7 @@ def example_8_null_release_date_filter(client):
     )
 
     results = client.query_points(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         query_filter=null_date_filter,
         limit=5,
         with_payload=True,

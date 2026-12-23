@@ -2,7 +2,7 @@
 Qdrant Facets Demo: JAV Videos Collection
 ==========================================
 
-This script demonstrates facet capabilities using the 'jav_videos' collection.
+This script demonstrates facet capabilities using the 'jav_videos_v2' collection.
 It leverages the existing payload schema:
 - code: Studio/Series code (e.g., 'siro', 'heyzo')
 - genres: Video categories/tags
@@ -36,10 +36,12 @@ def connect_to_qdrant():
     collections = client.get_collections()
     collection_names = [c.name for c in collections.collections]
 
-    if "jav_videos" not in collection_names:
-        raise Exception("Collection 'jav_videos' not found. Please ensure it exists.")
+    if "jav_videos_v2" not in collection_names:
+        raise Exception(
+            "Collection 'jav_videos_v2' not found. Please ensure it exists."
+        )
 
-    print("✓ Connected to Qdrant and verified 'jav_videos' collection")
+    print("✓ Connected to Qdrant and verified 'jav_videos_v2' collection")
     return client
 
 
@@ -55,7 +57,7 @@ def example_1_top_studios(client):
     print("=" * 60)
 
     response = client.facet(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         key="code",
         limit=10,  # Top 10 studios
         exact=True,  # Ensure accurate counts for reporting
@@ -81,7 +83,7 @@ def example_2_genre_discovery(client):
     print("=" * 60)
 
     response = client.facet(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         key="genres",
         limit=15,  # Top 15 genres
         exact=False,  # Approximate is usually fine for tag discovery
@@ -107,10 +109,10 @@ def example_3_faceted_navigation(client):
     print("=" * 60)
 
     # Get top studios
-    studios = client.facet(collection_name="jav_videos", key="code", limit=5)
+    studios = client.facet(collection_name="jav_videos_v2", key="code", limit=5)
 
     # Get top genres
-    genres = client.facet(collection_name="jav_videos", key="genres", limit=5)
+    genres = client.facet(collection_name="jav_videos_v2", key="genres", limit=5)
 
     print("\n🎥 BROWSE VIDEOS")
     print("=" * 40)
@@ -147,7 +149,7 @@ def example_4_dynamic_filtering(client):
 
     # Get genres ONLY for this studio
     response = client.facet(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         key="genres",
         limit=10,
         facet_filter=studio_filter,  # Apply the context filter
@@ -160,7 +162,7 @@ def example_4_dynamic_filtering(client):
 
     # Also show episode distribution for this studio
     response_episodes = client.facet(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         key="episode",
         limit=5,
         facet_filter=studio_filter,
@@ -196,7 +198,7 @@ def example_5_time_based_filtering(client):
 
     # Which studios are active recently?
     recent_studios = client.facet(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         key="code",
         limit=10,
         facet_filter=recent_filter,
@@ -209,7 +211,7 @@ def example_5_time_based_filtering(client):
 
     # Which genres are trending recently?
     recent_genres = client.facet(
-        collection_name="jav_videos",
+        collection_name="jav_videos_v2",
         key="genres",
         limit=10,
         facet_filter=recent_filter,
