@@ -1,7 +1,7 @@
 """
 Generate Qdrant Collection Context for RAG
 
-This script connects to the Qdrant instance, inspects the 'jav_videos' collection,
+This script connects to the Qdrant instance, inspects the 'jav_videos_v2' collection,
 and generates a comprehensive markdown context file including schema, configuration,
 and optionally sample data. This file can be used to provide context to LLMs for generating
 accurate Qdrant queries.
@@ -20,7 +20,7 @@ from jet.db.metadata.qdrant_context_generator import (
 from jet.db.qdrant.config import QDRANT_URL
 from qdrant_client import QdrantClient
 
-COLLECTION_NAME = "jav_videos"
+COLLECTION_NAME = "jav_videos_v2"
 OUTPUT_DIR = Path(__file__).parent / "generated" / "qdrant_context"
 
 
