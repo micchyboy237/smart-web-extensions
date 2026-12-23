@@ -10,8 +10,9 @@ import logging
 from typing import Any, List, Tuple
 
 # Switch to LG Model
-from jet.adapters.llama_cpp.config import EMBED_DIMS_LG, EMBED_MODEL_LG
+from jet.adapters.llama_cpp.config import EMBED_MODEL_LG
 from jet.adapters.llama_cpp.embed_utils import embed as jet_embed
+from jet.adapters.llama_cpp.model_utils import get_model_ctx_embd_size
 from jet.db.qdrant.config import QDRANT_URL
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
@@ -24,7 +25,9 @@ logger = logging.getLogger(__name__)
 
 SOURCE_COLLECTION = "jav_videos"
 TARGET_COLLECTION = "jav_videos_v2"
-DENSE_DIM = EMBED_DIMS_LG  # Use LG dims (768)
+
+ctx_info = get_model_ctx_embd_size(EMBED_MODEL_LG)
+DENSE_DIM = ctx_info["embd_dims"]
 UPSERT_BATCH_SIZE = 100
 
 
@@ -49,12 +52,8 @@ def create_target_collection(client: QdrantClient):
             ),
         },
         sparse_vectors_config={
-            "title_sparse": models.SparseVectorParams(
-                index=models.SparseIndexParams(modifier=models.Modifier.IDF)
-            ),
-            "details_sparse": models.SparseVectorParams(
-                index=models.SparseIndexParams(modifier=models.Modifier.IDF)
-            ),
+            "title_sparse": models.SparseVectorParams(modifier=models.Modifier.IDF),
+            "details_sparse": models.SparseVectorParams(modifier=models.Modifier.IDF),
         },
     )
 
