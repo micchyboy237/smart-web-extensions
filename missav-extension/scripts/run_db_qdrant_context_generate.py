@@ -27,24 +27,28 @@ OUTPUT_DIR = Path(__file__).parent / "generated" / "qdrant_context"
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Generate Qdrant collection context")
     parser.add_argument(
+        "-c",
         "--collection",
         type=str,
         default=COLLECTION_NAME,
         help=f"Name of the collection to inspect (default: {COLLECTION_NAME})",
     )
     parser.add_argument(
+        "-o",
         "--output-dir",
         type=str,
         default=str(OUTPUT_DIR),
         help="Directory to save the generated context file",
     )
     parser.add_argument(
+        "-s",
         "--samples",
         type=int,
         default=3,
         help="Number of sample records to include (if --include-samples is set)",
     )
     parser.add_argument(
+        "-i",
         "--include-samples",
         action="store_true",
         default=False,
