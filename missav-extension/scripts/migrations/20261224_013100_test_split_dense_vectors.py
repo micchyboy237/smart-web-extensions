@@ -1,14 +1,16 @@
 """
 Test script for splitting dense AND sparse vectors into Title and Details.
+Uses nomic-embed-text-v1.5 (LG) for higher accuracy and longer context.
 Targets a temporary collection 'jav_videos_test' with codes 'juc' and 'ugug'.
-Includes chunked upserts to avoid payload size limits.
 """
 
 import logging
 from typing import Any
 
-from jet.adapters.llama_cpp.config import EMBED_MODEL
+# Switch to LG Model
+from jet.adapters.llama_cpp.config import EMBED_MODEL_LG
 from jet.adapters.llama_cpp.embed_utils import embed as jet_embed
+from jet.adapters.llama_cpp.model_utils import get_model_ctx_embd_size
 from jet.db.qdrant.config import QDRANT_URL
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
@@ -22,8 +24,10 @@ logger = logging.getLogger(__name__)
 TEST_COLLECTION = "jav_videos_test"
 SOURCE_COLLECTION = "jav_videos"
 TARGET_CODES = ["juc", "ugug"]
-DENSE_DIM = 768
-UPSERT_BATCH_SIZE = 100  # Keep batches small to avoid 32MB limit
+
+ctx_info = get_model_ctx_embd_size(EMBED_MODEL_LG)
+DENSE_DIM = ctx_info["embd_dims"]
+UPSERT_BATCH_SIZE = 100
 
 
 def connect():
@@ -124,12 +128,12 @@ def migrate_codes(client: QdrantClient):
 
             if titles:
                 try:
-                    # Dense Embeddings
+                    # Use EMBED_MODEL_LG for both
                     title_vecs = jet_embed(
-                        titles, model=EMBED_MODEL, return_format="list"
+                        titles, model=EMBED_MODEL_LG, return_format="list"
                     )
                     detail_vecs = jet_embed(
-                        details, model=EMBED_MODEL, return_format="list"
+                        details, model=EMBED_MODEL_LG, return_format="list"
                     )
 
                     for i, record in enumerate(records):
@@ -179,7 +183,6 @@ def migrate_codes(client: QdrantClient):
                 )
             except Exception as e:
                 logger.error(f"❌ Upsert failed for batch starting at index {i}: {e}")
-                # Optional: Save failed batch to debug
                 break
 
         logger.info("✅ Test migration complete.")

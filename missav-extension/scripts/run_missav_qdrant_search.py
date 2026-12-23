@@ -63,7 +63,7 @@ try:
     from qdrant_client.http import models
 except ImportError:
     raise ImportError("Please install required packages: pip install qdrant-client")
-from jet.adapters.llama_cpp.config import EMBED_MODEL, EMBED_QUERY_PREFIX
+from jet.adapters.llama_cpp.config import EMBED_MODEL_LG, EMBED_QUERY_PREFIX
 from jet.adapters.llama_cpp.embed_utils import embed as jet_embed
 from jet.db.qdrant.config import QDRANT_URL
 
@@ -100,7 +100,9 @@ class JAVSearchEngine:
         if EMBED_QUERY_PREFIX:
             query = f"{EMBED_QUERY_PREFIX}{query}"
 
-        result_batch = jet_embed(text=[query], model=EMBED_MODEL, return_format="list")
+        result_batch = jet_embed(
+            text=[query], model=EMBED_MODEL_LG, return_format="list"
+        )
 
         if not result_batch:
             raise ValueError("Embedding function returned empty result")

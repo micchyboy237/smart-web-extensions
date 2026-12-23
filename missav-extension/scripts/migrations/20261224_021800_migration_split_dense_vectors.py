@@ -2,13 +2,15 @@
 Migration Script: Split Dense and Sparse Vectors for Weighted Search
 Date: 2026-12-24
 Goal: Create a new collection 'jav_videos_v2' with separate Title/Details vectors
-and IDF-enabled sparse vectors for granular weighted search.
+using nomic-embed-text-v1.5 (LG) and IDF-enabled sparse vectors.
+Processes data code-by-code, starting with the least populated codes.
 """
 
 import logging
-from typing import Any
+from typing import Any, List, Tuple
 
-from jet.adapters.llama_cpp.config import EMBED_MODEL
+# Switch to LG Model
+from jet.adapters.llama_cpp.config import EMBED_DIMS_LG, EMBED_MODEL_LG
 from jet.adapters.llama_cpp.embed_utils import embed as jet_embed
 from jet.db.qdrant.config import QDRANT_URL
 from qdrant_client import QdrantClient
@@ -22,8 +24,8 @@ logger = logging.getLogger(__name__)
 
 SOURCE_COLLECTION = "jav_videos"
 TARGET_COLLECTION = "jav_videos_v2"
-DENSE_DIM = 768
-UPSERT_BATCH_SIZE = 100  # Keep batches small to avoid 32MB payload limit
+DENSE_DIM = EMBED_DIMS_LG  # Use LG dims (768)
+UPSERT_BATCH_SIZE = 100
 
 
 def connect():
@@ -88,98 +90,150 @@ def safe_join_genres(genres: Any) -> str:
         return str(genres)
 
 
-def migrate_collection(client: QdrantClient):
-    logger.info(f"Starting migration from {SOURCE_COLLECTION} to {TARGET_COLLECTION}")
+def get_sorted_codes(client: QdrantClient) -> List[Tuple[str, int]]:
+    """Fetch all unique codes from the source collection and sort by count (ascending)."""
+    logger.info(f"Fetching all unique codes from {SOURCE_COLLECTION}...")
+    try:
+        response = client.facet(
+            collection_name=SOURCE_COLLECTION,
+            key="code",
+            limit=50000,  # High limit to ensure we get all codes
+            exact=True,
+        )
+        # Extract (code, count) pairs
+        code_counts = [(hit.value, hit.count) for hit in response.hits]
 
-    offset = None
-    total_migrated = 0
+        # Sort by count in ascending order (least count first)
+        sorted_codes = sorted(code_counts, key=lambda x: x[1])
 
-    while True:
-        try:
-            records, offset = client.scroll(
-                collection_name=SOURCE_COLLECTION,
-                limit=100,
-                offset=offset,
-                with_payload=True,
-                with_vectors=False,
+        logger.info(
+            f"Found {len(sorted_codes)} unique codes. Sorted by count (ascending)."
+        )
+        if sorted_codes:
+            logger.info(
+                f"Smallest code: {sorted_codes[0][0]} ({sorted_codes[0][1]} points)"
             )
-        except Exception as e:
-            logger.error(f"Failed to scroll source collection: {e}")
-            break
+            logger.info(
+                f"Largest code: {sorted_codes[-1][0]} ({sorted_codes[-1][1]} points)"
+            )
 
-        if not records:
-            break
+        return sorted_codes
+    except Exception as e:
+        logger.error(f"Failed to fetch codes: {e}")
+        return []
 
-        batch_points = []
-        titles = []
-        details = []
 
-        for record in records:
-            payload = record.payload
-            if not payload:
-                continue
+def migrate_by_code(client: QdrantClient, sorted_codes: List[Tuple[str, int]]):
+    total_migrated = 0
+    total_codes = len(sorted_codes)
 
-            title_part = payload.get("title", "")
-            genres_part = safe_join_genres(payload.get("genres"))
-            short_text = f"{title_part} {genres_part}".strip()
-            long_text = payload.get("details", "") or ""
+    for idx, (code, count) in enumerate(sorted_codes, 1):
+        logger.info(f"[{idx}/{total_codes}] Processing code: {code} (Count: {count})")
 
-            titles.append(short_text)
-            details.append(long_text)
+        query_filter = models.Filter(
+            must=[
+                models.FieldCondition(key="code", match=models.MatchValue(value=code))
+            ]
+        )
 
-        if titles:
+        offset = None
+        code_points = []
+
+        while True:
             try:
-                # Dense Embeddings
-                title_vecs = jet_embed(titles, model=EMBED_MODEL, return_format="list")
-                detail_vecs = jet_embed(
-                    details, model=EMBED_MODEL, return_format="list"
+                records, offset = client.scroll(
+                    collection_name=SOURCE_COLLECTION,
+                    scroll_filter=query_filter,
+                    limit=100,
+                    offset=offset,
+                    with_payload=True,
+                    with_vectors=False,
                 )
-
-                for i, record in enumerate(records):
-                    batch_points.append(
-                        models.PointStruct(
-                            id=record.id,
-                            vector={
-                                # Dense Vectors
-                                "title_vector": title_vecs[i],
-                                "details_vector": detail_vecs[i],
-                                # Sparse Vectors (Split with IDF)
-                                "title_sparse": models.Document(
-                                    text=titles[i],
-                                    model="Qdrant/bm25",
-                                ),
-                                "details_sparse": models.Document(
-                                    text=details[i],
-                                    model="Qdrant/bm25",
-                                ),
-                            },
-                            payload=record.payload,
-                        )
-                    )
-
             except Exception as e:
-                logger.error(f"Embedding failed for batch: {e}")
+                logger.error(f"Failed to scroll for code {code}: {e}")
                 break
 
-        # Chunked Upsert to avoid 32MB limit
-        if batch_points:
-            for i in range(0, len(batch_points), UPSERT_BATCH_SIZE):
-                chunk = batch_points[i : i + UPSERT_BATCH_SIZE]
+            if not records:
+                break
+
+            titles = []
+            details = []
+
+            for record in records:
+                payload = record.payload
+                if not payload:
+                    continue
+
+                title_part = payload.get("title", "")
+                genres_part = safe_join_genres(payload.get("genres"))
+                short_text = f"{title_part} {genres_part}".strip()
+                long_text = payload.get("details", "") or ""
+
+                titles.append(short_text)
+                details.append(long_text)
+
+            if titles:
                 try:
-                    client.upsert(TARGET_COLLECTION, chunk)
-                    total_migrated += len(chunk)
-                    logger.info(f"Migrated {total_migrated} points so far...")
+                    # Use EMBED_MODEL_LG for both
+                    title_vecs = jet_embed(
+                        titles, model=EMBED_MODEL_LG, return_format="list"
+                    )
+                    detail_vecs = jet_embed(
+                        details, model=EMBED_MODEL_LG, return_format="list"
+                    )
+
+                    for i, record in enumerate(records):
+                        code_points.append(
+                            models.PointStruct(
+                                id=record.id,
+                                vector={
+                                    # Dense Vectors
+                                    "title_vector": title_vecs[i],
+                                    "details_vector": detail_vecs[i],
+                                    # Sparse Vectors (Split with IDF)
+                                    "title_sparse": models.Document(
+                                        text=titles[i],
+                                        model="Qdrant/bm25",
+                                    ),
+                                    "details_sparse": models.Document(
+                                        text=details[i],
+                                        model="Qdrant/bm25",
+                                    ),
+                                },
+                                payload=record.payload,
+                            )
+                        )
+
                 except Exception as e:
-                    logger.error(f"❌ Upsert failed for chunk: {e}")
+                    logger.error(f"Embedding failed for code {code}: {e}")
                     break
 
-        if offset is None:
-            break
+            if offset is None:
+                break
 
-    logger.info(f"✅ Migration complete. Total points migrated: {total_migrated}")
+        # Commit updates for this code
+        if code_points:
+            try:
+                # Upsert in chunks to avoid payload limits
+                for i in range(0, len(code_points), UPSERT_BATCH_SIZE):
+                    chunk = code_points[i : i + UPSERT_BATCH_SIZE]
+                    client.upsert(TARGET_COLLECTION, chunk)
+
+                total_migrated += len(code_points)
+                logger.info(f"✅ Committed {len(code_points)} points for code {code}")
+            except Exception as e:
+                logger.error(f"❌ Failed to upsert code {code}: {e}")
+        else:
+            logger.warning(f"⚠️ No points processed for code {code}")
+
+    logger.info(f"🎉 Migration complete. Total points migrated: {total_migrated}")
 
 
 if __name__ == "__main__":
     client = connect()
     create_target_collection(client)
-    migrate_collection(client)
+    sorted_codes = get_sorted_codes(client)
+    if sorted_codes:
+        migrate_by_code(client, sorted_codes)
+    else:
+        logger.error("No codes found to migrate.")
