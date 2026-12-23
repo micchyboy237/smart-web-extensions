@@ -2,7 +2,7 @@
 Qdrant Filters Demo: JAV Videos Collection
 ==========================================
 This script demonstrates various filtering capabilities using the 'jav_videos' collection.
-It covers exact matches, array containment, date ranges, and exclusion logic.
+It covers exact matches, array containment, date ranges, exclusion logic, and null checks.
 
 Prerequisites:
 pip install qdrant-client
@@ -19,8 +19,10 @@ from qdrant_client.models import (
     DatetimeRange,
     FieldCondition,
     Filter,
+    IsNullCondition,
     MatchAny,
     MatchValue,
+    PayloadField,
 )
 
 
@@ -340,6 +342,47 @@ def example_7_complex_combined_filter(client):
             print(f"  ❌ No recent 'jukd' videos found at all.")
 
 
+def example_8_null_release_date_filter(client):
+    """
+    Example 8: Filter by Null Field
+    Use Case: Find videos where the release_date is explicitly NULL.
+    Note: This is different from IsEmpty. IsNull matches only if the key exists
+    but has a null value. IsEmpty matches if the key is missing, null, or an empty array.
+    """
+    print("\n" + "=" * 60)
+    print("EXAMPLE 8: Filter by Null Release Date")
+    print("=" * 60)
+
+    # Create a filter that matches points where 'release_date' is NULL
+    null_date_filter = Filter(
+        must=[IsNullCondition(is_null=PayloadField(key="release_date"))]
+    )
+
+    results = client.query_points(
+        collection_name="jav_videos",
+        query_filter=null_date_filter,
+        limit=5,
+        with_payload=True,
+        with_vectors=False,
+    )
+
+    print(f"\n🔍 Searching for videos where 'release_date' is NULL")
+    print("-" * 40)
+
+    if results.points:
+        print(f"  ✅ Found {len(results.points)} videos with NULL release dates:")
+        for point in results.points:
+            payload = point.payload
+            print(f"     - [{payload.get('code')}] {payload.get('title', 'N/A')[:40]}")
+            print(f"       Release Date: {payload.get('release_date')}")
+    else:
+        print(f"  ℹ️  No videos found with NULL release dates.")
+        print(
+            f"  💡 Note: If you want to find videos where the field is missing entirely,"
+        )
+        print(f"  use IsEmptyCondition instead of IsNullCondition.")
+
+
 def main():
     """Run all filter examples"""
     print("🚀 QDRANT FILTERS - JAV VIDEOS DEMO")
@@ -354,6 +397,7 @@ def main():
         example_5_high_episode_count_filter(client)
         example_6_exclude_studios_filter(client)
         example_7_complex_combined_filter(client)
+        example_8_null_release_date_filter(client)
 
         print("\n" + "=" * 60)
         print("✅ All examples completed successfully!")
