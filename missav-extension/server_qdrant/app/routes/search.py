@@ -15,6 +15,8 @@ async def search_videos(
     service = QueryService(client)
     try:
         mmr_dict = request.mmr.dict() if request.mmr else None
+        weights_dict = request.weights.dict() if request.weights else None
+
         results, next_offset = service.search_videos(
             query=request.query,
             limit=request.limit,
@@ -24,6 +26,7 @@ async def search_videos(
             payload_fields=request.payload_fields,
             mmr_params=mmr_dict,
             offset=request.offset,
+            weights=weights_dict,
         )
         return SearchResponse(
             results=results, next_offset=next_offset, total_results_in_page=len(results)
@@ -40,6 +43,8 @@ async def search_by_similarity(
     service = QueryService(client)
     try:
         mmr_dict = request.mmr.dict() if request.mmr else None
+        weights_dict = request.weights.dict() if request.weights else None
+
         results, next_offset = service.search_by_video_id(
             video_id=request.video_id,
             limit=request.limit,
@@ -48,6 +53,7 @@ async def search_by_similarity(
             payload_fields=request.payload_fields,
             mmr_params=mmr_dict,
             offset=request.offset,
+            weights=weights_dict,
         )
         return SearchResponse(
             results=results, next_offset=next_offset, total_results_in_page=len(results)

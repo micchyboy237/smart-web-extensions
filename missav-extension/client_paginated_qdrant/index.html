@@ -70,7 +70,7 @@
         </a>
         <!-- Dynamic Search Bar -->
         <form
-          @submit.prevent="doSearch()"
+          @submit.prevent="doSearch($event)"
           class="flex flex-1 items-center gap-2"
         >
           <!-- Standard Search Input -->
@@ -106,6 +106,15 @@
               <option value="dense">Semantic</option>
               <option value="sparse">Keyword</option>
             </select>
+            <button
+              type="button"
+              @click="toggleWeights()"
+              class="hidden sm:flex items-center gap-1.5 rounded-xl border border-white/10 bg-ink-800 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-ink-700"
+              title="Adjust Vector Weights"
+            >
+              <i data-lucide="sliders" class="h-4 w-4"></i>
+              <span>Weights</span>
+            </button>
           </div>
           <button
             type="submit"
@@ -1112,6 +1121,166 @@
           <span x-text="t.msg"></span>
         </div>
       </template>
+    </div>
+    <!-- ═══════════════════ WEIGHTS MODAL ═══════════════════ -->
+    <div
+      x-show="weightsOpen"
+      x-cloak
+      class="fixed inset-0 z-[60] flex items-center justify-center p-4 modal-backdrop"
+      @click.self="weightsOpen = false"
+      x-transition.opacity
+    >
+      <div
+        class="relative w-full max-w-md overflow-hidden rounded-2xl border border-white/10 bg-ink-900 shadow-2xl transform transition-all"
+        x-transition.scale.origin.center
+      >
+        <div
+          class="flex items-center justify-between border-b border-white/10 p-4 bg-ink-950/50"
+        >
+          <div class="flex items-center gap-2">
+            <i data-lucide="sliders" class="h-5 w-5 text-accent-400"></i>
+            <h2 class="text-lg font-bold text-slate-100">Vector Weights</h2>
+          </div>
+          <button
+            @click="weightsOpen = false"
+            class="rounded-full p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-200 transition-colors"
+          >
+            <i data-lucide="x" class="h-5 w-5"></i>
+          </button>
+        </div>
+
+        <div
+          class="p-6 space-y-6 max-h-[70vh] overflow-y-auto custom-scrollbar"
+        >
+          <p class="text-xs text-slate-500 mb-4">
+            Adjust the importance of different vector fields. Changes apply when
+            you click "Apply".
+          </p>
+
+          <!-- Title Dense (Semantic) -->
+          <div x-show="searchMode === 'hybrid' || searchMode === 'dense'">
+            <div class="flex justify-between mb-2">
+              <label
+                class="text-sm font-medium text-slate-300 flex items-center gap-2"
+              >
+                <i
+                  data-lucide="heading"
+                  class="h-3.5 w-3.5 text-accent-500"
+                ></i>
+                Title Semantic
+              </label>
+              <span
+                class="text-xs font-mono text-accent-400 bg-accent-500/10 px-2 py-0.5 rounded"
+                x-text="weights.title_dense.toFixed(2)"
+              ></span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              x-model.number="weights.title_dense"
+              class="w-full h-2 bg-ink-700 rounded-lg appearance-none cursor-pointer"
+            />
+          </div>
+
+          <!-- Details Dense (Semantic) -->
+          <div x-show="searchMode === 'hybrid' || searchMode === 'dense'">
+            <div class="flex justify-between mb-2">
+              <label
+                class="text-sm font-medium text-slate-300 flex items-center gap-2"
+              >
+                <i
+                  data-lucide="align-left"
+                  class="h-3.5 w-3.5 text-accent-500"
+                ></i>
+                Details Semantic
+              </label>
+              <span
+                class="text-xs font-mono text-accent-400 bg-accent-500/10 px-2 py-0.5 rounded"
+                x-text="weights.details_dense.toFixed(2)"
+              ></span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              x-model.number="weights.details_dense"
+              class="w-full h-2 bg-ink-700 rounded-lg appearance-none cursor-pointer"
+            />
+          </div>
+
+          <!-- Title Sparse (Keyword) -->
+          <div x-show="searchMode === 'hybrid' || searchMode === 'sparse'">
+            <div class="flex justify-between mb-2">
+              <label
+                class="text-sm font-medium text-slate-300 flex items-center gap-2"
+              >
+                <i data-lucide="hash" class="h-3.5 w-3.5 text-violet-500"></i>
+                Title Keyword
+              </label>
+              <span
+                class="text-xs font-mono text-violet-400 bg-violet-500/10 px-2 py-0.5 rounded"
+                x-text="weights.title_sparse.toFixed(2)"
+              ></span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              x-model.number="weights.title_sparse"
+              class="w-full h-2 bg-ink-700 rounded-lg appearance-none cursor-pointer"
+            />
+          </div>
+
+          <!-- Details Sparse (Keyword) -->
+          <div x-show="searchMode === 'hybrid' || searchMode === 'sparse'">
+            <div class="flex justify-between mb-2">
+              <label
+                class="text-sm font-medium text-slate-300 flex items-center gap-2"
+              >
+                <i
+                  data-lucide="file-text"
+                  class="h-3.5 w-3.5 text-violet-500"
+                ></i>
+                Details Keyword
+              </label>
+              <span
+                class="text-xs font-mono text-violet-400 bg-violet-500/10 px-2 py-0.5 rounded"
+                x-text="weights.details_sparse.toFixed(2)"
+              ></span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              x-model.number="weights.details_sparse"
+              class="w-full h-2 bg-ink-700 rounded-lg appearance-none cursor-pointer"
+            />
+          </div>
+
+          <div
+            class="pt-4 border-t border-white/10 flex justify-between items-center"
+          >
+            <button
+              @click="resetWeights()"
+              class="text-xs text-slate-400 hover:text-slate-200 underline decoration-slate-600 hover:decoration-slate-400 transition-all"
+            >
+              Reset Defaults
+            </button>
+            <button
+              @click="applyWeights()"
+              class="flex items-center gap-2 rounded-lg bg-accent-500 px-4 py-2 text-sm font-semibold text-ink-950 shadow-glow transition hover:bg-accent-400 active:scale-[.98]"
+            >
+              <i data-lucide="check" class="h-4 w-4"></i>
+              Apply & Search
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
     <script src="app.js"></script>
   </body>

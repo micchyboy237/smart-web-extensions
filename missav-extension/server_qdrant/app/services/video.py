@@ -4,10 +4,8 @@ from typing import Any, Dict, List, Optional
 from app.config import settings
 from app.models.video import VideoIngestItem
 from jet.adapters.llama_cpp.chunking_utils import truncate_texts
-from jet.adapters.llama_cpp.config import EMBED_MODEL
-from jet.adapters.llama_cpp.embed_utils import (
-    embed as jet_embed,
-)
+from jet.adapters.llama_cpp.config import EMBED_MODEL_LG
+from jet.adapters.llama_cpp.embed_utils import embed as jet_embed
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
 
@@ -16,8 +14,6 @@ class VideoManagementService:
     def __init__(self, client: QdrantClient):
         self.client = client
         self.collection_name = settings.COLLECTION_NAME
-        self.dense_vector_name = settings.DENSE_VECTOR_NAME
-        self.sparse_vector_name = settings.SPARSE_VECTOR_NAME
 
     def list_videos(
         self,
@@ -30,7 +26,6 @@ class VideoManagementService:
     ) -> Dict[str, Any]:
         """
         Implements GET /videos logic.
-        Supports filtering by code, completion status, and specific IDs.
         """
         must_conditions = []
         if code:
@@ -47,16 +42,12 @@ class VideoManagementService:
                         key="code", match=models.MatchAny(any=normalized_codes)
                     )
                 )
-
         if video_ids:
             must_conditions.append(
                 models.FieldCondition(
                     key="video_id", match=models.MatchAny(any=video_ids)
                 )
             )
-
-        if completion_filter == "complete":
-            pass
 
         query_filter = models.Filter(must=must_conditions) if must_conditions else None
 
@@ -74,7 +65,6 @@ class VideoManagementService:
                 with_vectors=False,
             )
             points, next_offset_id = results
-
             if not points:
                 break
 
@@ -107,7 +97,6 @@ class VideoManagementService:
 
             if not next_offset_id:
                 break
-
             next_offset = next_offset_id
             if limit and len(all_points) >= limit:
                 all_points = all_points[:limit]
@@ -135,7 +124,6 @@ class VideoManagementService:
                 with_payload=True,
                 with_vectors=False,
             )
-
             if results and results[0]:
                 points = results[0] if isinstance(results[0], list) else results[0]
                 if points:
@@ -149,14 +137,8 @@ class VideoManagementService:
     def _merge_payloads(
         self, existing_payload: Dict[str, Any], new_item: VideoIngestItem
     ) -> Dict[str, Any]:
-        """
-        Merge new item data with existing payload.
-        New non-None values override existing values.
-        Existing values are preserved if new values are None/not provided.
-        """
+        """Merge new item data with existing payload."""
         merged = existing_payload.copy()
-
-        # Map of item fields to payload keys
         field_mapping = {
             "url": "url",
             "code": "code",
@@ -171,17 +153,13 @@ class VideoManagementService:
             "url_engsub": "url_engsub",
             "url_uncnsrd": "url_uncnsrd",
         }
-
-        # Only update fields that are explicitly provided (not None)
         for item_field, payload_key in field_mapping.items():
             value = getattr(new_item, item_field, None)
             if value is not None:
-                # Normalize specific fields
                 if payload_key in ["video_id", "code"]:
                     merged[payload_key] = value.lower()
                 else:
                     merged[payload_key] = value
-
         return merged
 
     def ingest_videos(
@@ -189,8 +167,7 @@ class VideoManagementService:
     ) -> Dict[str, int]:
         """
         Implements POST /ingest logic.
-        Embeds text and upserts points into Qdrant.
-        Ensures uniqueness by video_id by merging with existing data when available.
+        Embeds title and details separately into V2 vectors.
         """
         inserted = 0
         updated = 0
@@ -198,47 +175,66 @@ class VideoManagementService:
         points_to_upsert = []
 
         for item in items:
-            parts = []
-            if item.title:
-                parts.append(item.title)
-            if item.details:
-                parts.append(item.details)
-            if item.code:
-                parts.append(f"Series: {item.code}")
-            if item.genres:
-                parts.append(f"Genres: {', '.join(item.genres)}")
+            # Prepare Texts
+            title_part = item.title or ""
+            genres_part = ", ".join(item.genres) if item.genres else ""
+            title_text = f"{title_part} {genres_part}".strip()
 
-            text = " | ".join(parts)
+            details_text = item.details or ""
 
-            if not text:
+            if not title_text and not details_text:
                 skipped += 1
                 continue
 
             try:
-                truncated = truncate_texts([text], model=EMBED_MODEL, max_tokens=500)[0]
-                dense_vec = jet_embed(
-                    [truncated], model=EMBED_MODEL, return_format="list"
-                )[0]
+                # Truncate details if necessary (using LG model tokenizer)
+                truncated_details = (
+                    truncate_texts(
+                        [details_text],
+                        model=EMBED_MODEL_LG,
+                        max_tokens=500,
+                        strict_sentences=True,
+                    )[0]
+                    if details_text
+                    else ""
+                )
 
-                # Check if point with this video_id already exists
+                # Embed Separately using LG Model
+                title_vec = (
+                    jet_embed(
+                        [title_text],
+                        model=EMBED_MODEL_LG,
+                        return_format="list",
+                        show_progress=False,
+                    )[0]
+                    if title_text
+                    else [0.0] * settings.EMBED_DIMS
+                )
+
+                details_vec = (
+                    jet_embed(
+                        [truncated_details],
+                        model=EMBED_MODEL_LG,
+                        return_format="list",
+                        show_progress=False,
+                    )[0]
+                    if truncated_details
+                    else [0.0] * settings.EMBED_DIMS
+                )
+
                 existing_point = None
                 if upsert:
                     existing_point = self._get_existing_point_by_video_id(item.video_id)
 
                 if existing_point:
-                    # Merge new data with existing payload to preserve optional fields
                     merged_payload = self._merge_payloads(
                         existing_point["payload"], item
                     )
                     point_id = existing_point["id"]
                     updated += 1
                 else:
-                    # Generate UUID if no custom ID provided for new items
                     point_id = item.id if item.id else str(uuid.uuid4())
-
-                    # Prepare payload from item
                     merged_payload = item.dict(exclude_none=True)
-                    # Normalize case
                     if merged_payload.get("video_id"):
                         merged_payload["video_id"] = merged_payload["video_id"].lower()
                     if merged_payload.get("code"):
@@ -249,15 +245,22 @@ class VideoManagementService:
                     models.PointStruct(
                         id=point_id,
                         vector={
-                            self.dense_vector_name: dense_vec,
-                            self.sparse_vector_name: models.Document(
-                                text=truncated, model="Qdrant/bm25"
-                            ),
+                            settings.TITLE_DENSE_VECTOR: title_vec,
+                            settings.DETAILS_DENSE_VECTOR: details_vec,
+                            settings.TITLE_SPARSE_VECTOR: models.Document(
+                                text=title_text, model="Qdrant/bm25"
+                            )
+                            if title_text
+                            else None,
+                            settings.DETAILS_SPARSE_VECTOR: models.Document(
+                                text=details_text, model="Qdrant/bm25"
+                            )
+                            if details_text
+                            else None,
                         },
                         payload=merged_payload,
                     )
                 )
-
             except Exception as e:
                 print(f"Error processing item {item.video_id}: {e}")
                 skipped += 1

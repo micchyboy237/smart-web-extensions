@@ -11,6 +11,15 @@ class MmrParams(BaseModel):
     candidates_limit: int = 100
 
 
+class VectorWeights(BaseModel):
+    """Weights for different vector fields. Values should sum to 1.0 ideally, but relative values work."""
+
+    title_dense: float = 0.4
+    details_dense: float = 0.2
+    title_sparse: float = 0.2
+    details_sparse: float = 0.2
+
+
 class BaseSearchRequest(BaseModel):
     """Base request model for all search operations."""
 
@@ -20,6 +29,8 @@ class BaseSearchRequest(BaseModel):
     payload_fields: Optional[List[str]] = None
     mmr: Optional[MmrParams] = None
     offset: Optional[int] = None
+    # New field for weights
+    weights: Optional[VectorWeights] = None
 
 
 class SearchRequest(BaseSearchRequest):

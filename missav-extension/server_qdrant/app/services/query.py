@@ -14,17 +14,12 @@ class QueryService:
     def __init__(self, client: QdrantClient):
         self.client = client
         self.collection_name = settings.COLLECTION_NAME
-        self.dense_vector_name = settings.DENSE_VECTOR_NAME
-        self.sparse_vector_name = settings.SPARSE_VECTOR_NAME
         self.embedding_service = EmbeddingService()
 
     def _get_point_id_by_video_id(self, video_id: str) -> Optional[str]:
         """Retrieve the Qdrant point ID using the video_id from payload."""
         try:
-            # Normalize to lowercase to ensure consistent matching
             normalized_video_id = video_id.lower()
-
-            # Search for the point with matching video_id in payload
             results = self.client.scroll(
                 collection_name=self.collection_name,
                 scroll_filter=models.Filter(
@@ -39,7 +34,6 @@ class QueryService:
                 with_payload=False,
                 with_vectors=False,
             )
-
             if results and results[0]:
                 point = results[0][0] if isinstance(results[0], list) else results[0]
                 return str(point.id)
@@ -60,75 +54,171 @@ class QueryService:
         payload_fields: Optional[List[str]] = None,
         mmr_params: Optional[Dict] = None,
         offset: Optional[int] = None,
+        weights: Optional[Dict] = None,
     ) -> Tuple[List[Dict], Optional[int]]:
-        """Search videos using text query with dense/sparse/hybrid modes."""
+        """Search videos using text query with split vector support and custom weights."""
         search_filter = FilterBuilder.build(include_codes, exclude_codes)
+
         with_payload = True
         if payload_fields:
             with_payload = models.PayloadSelectorInclude(include=payload_fields)
+
+        # Prepare Query Components
+        dense_vector = self.embedding_service.embed_query(query)
+        sparse_query = models.Document(text=query, model="Qdrant/bm25")
 
         prefetches = []
         final_query = None
         using_vector = None
 
+        # Default weights if not provided
+        default_weights = {
+            "title_dense": 0.4,
+            "details_dense": 0.2,
+            "title_sparse": 0.2,
+            "details_sparse": 0.2,
+        }
+
+        # Merge provided weights with defaults
+        if weights:
+            w = {**default_weights, **weights}
+        else:
+            w = default_weights
+
+        # Calculate base limit for prefetches
+        # We multiply by a factor to ensure enough candidates for fusion/MMR
+        base_prefetch_limit = (limit + (offset or 0)) * 2
+
+        # Logic for Split Vectors
         if mode == "dense":
-            dense_vector = self.embedding_service.embed_query(query)
-            final_query = dense_vector
-            using_vector = self.dense_vector_name
+            # In strict dense mode, we might just use Title Dense,
+            # but let's respect weights for Title vs Details dense if desired.
+            # For simplicity, we'll stick to Title Dense for 'dense' mode unless weights dictate otherwise.
+            # If weights are present, we can fuse Title Dense and Details Dense.
+
+            if w.get("title_dense", 0) > 0:
+                prefetches.append(
+                    models.Prefetch(
+                        query=dense_vector,
+                        using=settings.TITLE_DENSE_VECTOR,
+                        limit=int(
+                            base_prefetch_limit * w["title_dense"] * 2
+                        ),  # Scale by weight
+                        filter=search_filter,
+                    )
+                )
+            if w.get("details_dense", 0) > 0:
+                prefetches.append(
+                    models.Prefetch(
+                        query=dense_vector,
+                        using=settings.DETAILS_DENSE_VECTOR,
+                        limit=int(base_prefetch_limit * w["details_dense"] * 2),
+                        filter=search_filter,
+                    )
+                )
+
+            # If only one prefetch, use it directly. If multiple, fuse.
+            if len(prefetches) == 1:
+                final_query = prefetches[0].query
+                using_vector = prefetches[0].using
+                prefetches = []
+            else:
+                final_query = models.FusionQuery(fusion=models.Fusion.RRF)
+                using_vector = None
+
         elif mode == "sparse":
-            final_query = models.Document(text=query, model="Qdrant/bm25")
-            using_vector = self.sparse_vector_name
+            if w.get("title_sparse", 0) > 0:
+                prefetches.append(
+                    models.Prefetch(
+                        query=sparse_query,
+                        using=settings.TITLE_SPARSE_VECTOR,
+                        limit=int(base_prefetch_limit * w["title_sparse"] * 2),
+                        filter=search_filter,
+                    )
+                )
+            if w.get("details_sparse", 0) > 0:
+                prefetches.append(
+                    models.Prefetch(
+                        query=sparse_query,
+                        using=settings.DETAILS_SPARSE_VECTOR,
+                        limit=int(base_prefetch_limit * w["details_sparse"] * 2),
+                        filter=search_filter,
+                    )
+                )
+
+            if len(prefetches) == 1:
+                final_query = prefetches[0].query
+                using_vector = prefetches[0].using
+                prefetches = []
+            else:
+                final_query = models.FusionQuery(fusion=models.Fusion.RRF)
+                using_vector = None
+
         elif mode == "hybrid":
-            dense_vector = self.embedding_service.embed_query(query)
-            prefetches.append(
-                models.Prefetch(
-                    query=dense_vector,
-                    using=self.dense_vector_name,
-                    limit=(limit + (offset or 0)) * 2,
-                    filter=search_filter,
+            # Add all 4 vectors with weighted limits
+            if w.get("title_dense", 0) > 0:
+                prefetches.append(
+                    models.Prefetch(
+                        query=dense_vector,
+                        using=settings.TITLE_DENSE_VECTOR,
+                        limit=int(base_prefetch_limit * w["title_dense"] * 2),
+                        filter=search_filter,
+                    )
                 )
-            )
-            prefetches.append(
-                models.Prefetch(
-                    query=models.Document(text=query, model="Qdrant/bm25"),
-                    using=self.sparse_vector_name,
-                    limit=(limit + (offset or 0)) * 2,
-                    filter=search_filter,
+            if w.get("details_dense", 0) > 0:
+                prefetches.append(
+                    models.Prefetch(
+                        query=dense_vector,
+                        using=settings.DETAILS_DENSE_VECTOR,
+                        limit=int(base_prefetch_limit * w["details_dense"] * 2),
+                        filter=search_filter,
+                    )
                 )
-            )
+            if w.get("title_sparse", 0) > 0:
+                prefetches.append(
+                    models.Prefetch(
+                        query=sparse_query,
+                        using=settings.TITLE_SPARSE_VECTOR,
+                        limit=int(base_prefetch_limit * w["title_sparse"] * 2),
+                        filter=search_filter,
+                    )
+                )
+            if w.get("details_sparse", 0) > 0:
+                prefetches.append(
+                    models.Prefetch(
+                        query=sparse_query,
+                        using=settings.DETAILS_SPARSE_VECTOR,
+                        limit=int(base_prefetch_limit * w["details_sparse"] * 2),
+                        filter=search_filter,
+                    )
+                )
+
             final_query = models.FusionQuery(fusion=models.Fusion.RRF)
             using_vector = None
-        else:
-            raise ValueError(f"Unknown search mode: {mode}")
 
-        # ✅ Apply MMR on top of the base search
+        # Handle MMR (Maximal Marginal Relevance)
         if mmr_params and mmr_params.get("enabled"):
             diversity = mmr_params.get("diversity", 0.5)
             candidates_limit = mmr_params.get("candidates_limit", 100)
 
-            # For MMR, we need to use dense vectors
-            if mode != "dense":
-                dense_vector = self.embedding_service.embed_query(query)
-
+            # MMR requires a single dense vector space. We use Title Dense.
             mmr_query = models.NearestQuery(
-                nearest=dense_vector if mode != "dense" else final_query,
+                nearest=dense_vector,
                 mmr=models.Mmr(diversity=diversity, candidates_limit=candidates_limit),
             )
-            final_query = mmr_query
-            using_vector = self.dense_vector_name
 
-            # Clear prefetches since MMR uses a different query structure
-            prefetches = []
+            final_query = mmr_query
+            using_vector = settings.TITLE_DENSE_VECTOR
+            prefetches = []  # Clear prefetches for direct MMR query
 
         search_limit = limit + 1
 
-        # ✅ FIXED: Always apply the filter, regardless of MMR status
         results = self.client.query_points(
             collection_name=self.collection_name,
             prefetch=prefetches if prefetches else None,
             query=final_query,
             using=using_vector,
-            query_filter=search_filter,  # ✅ Always apply filter
+            query_filter=search_filter,
             limit=search_limit,
             offset=offset,
             with_payload=with_payload,
@@ -146,12 +236,10 @@ class QueryService:
         payload_fields: Optional[List[str]] = None,
         mmr_params: Optional[Dict] = None,
         offset: Optional[int] = None,
+        weights: Optional[Dict] = None,  # Unused for similarity search currently
     ) -> Tuple[List[Dict], Optional[int]]:
-        """Search for similar items using a video_id (maps to point ID internally)."""
-        # First, get the actual Qdrant point ID from the video_id
-        # Normalization happens inside _get_point_id_by_video_id
+        """Search for similar items using a video_id."""
         point_id = self._get_point_id_by_video_id(video_id)
-
         if not point_id:
             raise ValueError(f"Video ID '{video_id}' not found in collection")
 
@@ -160,9 +248,7 @@ class QueryService:
         if payload_fields:
             with_payload = models.PayloadSelectorInclude(include=payload_fields)
 
-        # Build the query using the point ID
         if mmr_params and mmr_params.get("enabled"):
-            # Use MMR with point ID
             diversity = mmr_params.get("diversity", 0.5)
             candidates_limit = mmr_params.get("candidates_limit", 100)
             final_query = models.NearestQuery(
@@ -170,20 +256,21 @@ class QueryService:
                 mmr=models.Mmr(diversity=diversity, candidates_limit=candidates_limit),
             )
         else:
-            # Simple nearest neighbor search using point ID
             final_query = models.NearestQuery(nearest=point_id)
 
+        # Use Title Dense for similarity search
         search_limit = limit + 1
         results = self.client.query_points(
             collection_name=self.collection_name,
             query=final_query,
-            using=self.dense_vector_name,
+            using=settings.TITLE_DENSE_VECTOR,
             query_filter=search_filter,
             limit=search_limit,
             offset=offset,
             with_payload=with_payload,
             with_vectors=False,
         )
+
         return self._process_results(results, limit, offset)
 
     def _process_results(
