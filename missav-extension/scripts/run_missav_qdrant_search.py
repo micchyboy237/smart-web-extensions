@@ -1,42 +1,51 @@
 """
-Qdrant Search Engine for JAV Video Metadata.
+Qdrant Search Engine for JAV Video Metadata (Weighted Split-Vector).
 =============================================
-
-Performs hybrid, dense, or sparse searches, facet analysis, and saves results/charts to OUTPUT_DIR.
-Supports advanced filtering by including/excluding specific studio codes and retrieving specific payload fields.
+Performs hybrid, dense, or sparse searches with granular weight control for
+Title/Details (Dense) and Title/Details (Sparse).
 
 Usage Examples:
 ---------------
-
-1. Basic Hybrid Search (Default):
+1. Basic Weighted Hybrid Search (Default):
    python run_missav_qdrant_search.py -q "wife cuckold" "mother son" -l 5
 
-2. Dense Vector Search Only:
+2. Test on Test Collection:
+   python run_missav_qdrant_search.py -col jav_videos_test -q "mature woman"
+
+3. High Precision Title Search (Hybrid):
+   python run_missav_qdrant_search.py -q "JUC-520" --title-weight 10 --details-weight 1 --title-sparse-weight 10 --details-sparse-weight 1
+
+4. Broad Context Search (Hybrid):
+   python run_missav_qdrant_search.py -q "hot spring story" --title-weight 1 --details-weight 5 --title-sparse-weight 1 --details-sparse-weight 5
+
+5. Dense Vector Search Only (Uses Title Vector):
    python run_missav_qdrant_search.py -q "amateur" --mode dense
 
-3. Sparse Keyword Search Only:
-   python run_missav_qdrant_search.py -q "slim" --mode sparse
+6. Sparse Keyword Search Only (Weighted Title/Details Keywords):
+   python run_missav_qdrant_search.py -q "slim" --mode sparse --title-sparse-weight 5 --details-sparse-weight 1
 
-4. Filter by Specific Studios (Include):
-   python run_missav_qdrant_search.py -q "amateur" -c siro heyzo
+7. Filter by Specific Studios (Include):
+   python run_missav_qdrant_search.py -q "amateur" -ic siro heyzo
 
-5. Facet Analysis:
+8. Facet Analysis:
    python run_missav_qdrant_search.py --facet-keys genres code --facet-limit 10
-
-6. Facet Analysis with Context:
-   python run_missav_qdrant_search.py --facet-keys genres -c siro
 
 Arguments:
 ----------
--q, --queries         List of text search queries.
--l, --limit           Number of results per query (default: 10).
--m, --mode            Search mode: 'hybrid' (default), 'dense', or 'sparse'.
--c, --include-codes   Only search/facet within these studio codes.
---exclude-codes       Exclude these studio codes from search/facets.
---payload-fields      Specific payload fields to retrieve (e.g., code title genres).
---facet-keys          Payload keys to analyze facets for (e.g., code genres).
---facet-limit         Max number of facet values to return (default: 10).
---facet-exact         Use exact counting for facets (slower but precise).
+-q, --queries               List of text search queries.
+-l, --limit                 Number of results per query (default: 10).
+-m, --mode                  Search mode: 'hybrid' (default), 'dense', or 'sparse'.
+-col, --collection          Collection name (default: jav_videos).
+-ic, --include-codes        Only search within these studio codes.
+-ec, --exclude-codes        Exclude these studio codes from search/facets.
+--title-weight              Weight for title DENSE vector (default: 3.0).
+--details-weight            Weight for details DENSE vector (default: 1.0).
+--title-sparse-weight       Weight for title SPARSE vector (default: 3.0).
+--details-sparse-weight     Weight for details SPARSE vector (default: 1.0).
+--payload-fields            Specific payload fields to retrieve.
+--facet-keys                Payload keys to analyze facets for.
+--facet-limit               Max number of facet values to return (default: 10).
+--facet-exact               Use exact counting for facets.
 """
 
 import argparse
@@ -63,18 +72,27 @@ OUTPUT_DIR = Path(__file__).parent / "generated" / Path(__file__).stem
 shutil.rmtree(OUTPUT_DIR, ignore_errors=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-COLLECTION_NAME = "jav_videos"
-DENSE_VECTOR_NAME = "semantic"
-SPARSE_VECTOR_NAME = "keyword_sparse"
+# Default Configuration
+DEFAULT_COLLECTION = "jav_videos"
+TITLE_VECTOR_NAME = "title_vector"
+DETAILS_VECTOR_NAME = "details_vector"
+TITLE_SPARSE_NAME = "title_sparse"
+DETAILS_SPARSE_NAME = "details_sparse"
 
 
 class JAVSearchEngine:
     """Reusable search logic for JAV videos in Qdrant."""
 
-    def __init__(self, url: str = QDRANT_URL, api_key: str = None):
+    def __init__(
+        self,
+        url: str = QDRANT_URL,
+        api_key: str = None,
+        collection_name: str = DEFAULT_COLLECTION,
+    ):
         self.client = QdrantClient(
             url=url, api_key=api_key, timeout=30, prefer_grpc=False
         )
+        self.collection_name = collection_name
 
     def _embed_query(self, query: str) -> List[float]:
         """Embed a single query string."""
@@ -109,9 +127,13 @@ class JAVSearchEngine:
         include_codes: Optional[List[str]] = None,
         exclude_codes: Optional[List[str]] = None,
         payload_fields: Optional[List[str]] = None,
+        title_weight: float = 3.0,
+        details_weight: float = 1.0,
+        title_sparse_weight: float = 3.0,
+        details_sparse_weight: float = 1.0,
     ) -> List[Dict]:
         """
-        Perform search based on the specified mode: 'dense', 'sparse', or 'hybrid'.
+        Perform search based on the specified mode with granular weights.
         """
         # Build filter conditions
         must_conditions = []
@@ -150,37 +172,96 @@ class JAVSearchEngine:
         prefetches = []
         final_query = None
 
+        # Embed query once
+        dense_vec = self._embed_query(query)
+        sparse_query = models.Document(text=query, model="Qdrant/bm25")
+
         if mode == "dense":
-            dense_vector = self._embed_query(query)
-            final_query = dense_vector
+            # Use Title Vector for dense search
+            prefetches.append(
+                models.Prefetch(
+                    query=dense_vec,
+                    using=TITLE_VECTOR_NAME,
+                    limit=limit,
+                    filter=search_filter,
+                )
+            )
+            final_query = dense_vec
 
         elif mode == "sparse":
-            final_query = models.Document(text=query, model="Qdrant/bm25")
+            # Weighted Sparse Search (Title Keywords + Details Keywords)
+            t_limit = max(10, int(limit * title_sparse_weight))
+            d_limit = max(10, int(limit * details_sparse_weight))
+
+            console.print(
+                f"[dim]Sparse Weights -> Title: {title_sparse_weight} (Limit: {t_limit}), Details: {details_sparse_weight} (Limit: {d_limit})[/dim]"
+            )
+
+            prefetches.append(
+                models.Prefetch(
+                    query=sparse_query,
+                    using=TITLE_SPARSE_NAME,
+                    limit=t_limit,
+                    filter=search_filter,
+                )
+            )
+            prefetches.append(
+                models.Prefetch(
+                    query=sparse_query,
+                    using=DETAILS_SPARSE_NAME,
+                    limit=d_limit,
+                    filter=search_filter,
+                )
+            )
+            final_query = models.FusionQuery(fusion=models.Fusion.RRF)
 
         elif mode == "hybrid":
-            dense_vector = self._embed_query(query)
+            # Full Weighted Hybrid Mode
+            t_dense_limit = max(10, int(limit * title_weight))
+            d_dense_limit = max(10, int(limit * details_weight))
+            t_sparse_limit = max(10, int(limit * title_sparse_weight))
+            d_sparse_limit = max(10, int(limit * details_sparse_weight))
 
-            # Prefetch 1: Dense Semantic Search
+            console.print(
+                f"[dim]Weights -> Dense(T:{title_weight}/D:{details_weight}) | Sparse(T:{title_sparse_weight}/D:{details_sparse_weight})[/dim]"
+            )
+
+            # Dense Vectors
             prefetches.append(
                 models.Prefetch(
-                    query=dense_vector,
-                    using=DENSE_VECTOR_NAME,
-                    limit=limit * 2,
+                    query=dense_vec,
+                    using=TITLE_VECTOR_NAME,
+                    limit=t_dense_limit,
+                    filter=search_filter,
+                )
+            )
+            prefetches.append(
+                models.Prefetch(
+                    query=dense_vec,
+                    using=DETAILS_VECTOR_NAME,
+                    limit=d_dense_limit,
                     filter=search_filter,
                 )
             )
 
-            # Prefetch 2: Sparse Keyword Search
+            # Sparse Vectors
             prefetches.append(
                 models.Prefetch(
-                    query=models.Document(text=query, model="Qdrant/bm25"),
-                    using=SPARSE_VECTOR_NAME,
-                    limit=limit * 2,
+                    query=sparse_query,
+                    using=TITLE_SPARSE_NAME,
+                    limit=t_sparse_limit,
+                    filter=search_filter,
+                )
+            )
+            prefetches.append(
+                models.Prefetch(
+                    query=sparse_query,
+                    using=DETAILS_SPARSE_NAME,
+                    limit=d_sparse_limit,
                     filter=search_filter,
                 )
             )
 
-            # Fusion Query to combine results
             final_query = models.FusionQuery(fusion=models.Fusion.RRF)
 
         else:
@@ -189,19 +270,17 @@ class JAVSearchEngine:
             )
 
         console.print(
-            f"[dim]Executing {mode.upper()} search on collection: {COLLECTION_NAME}[/dim]"
+            f"[dim]Executing {mode.upper()} search on collection: {self.collection_name}[/dim]"
         )
 
         results = self.client.query_points(
-            collection_name=COLLECTION_NAME,
+            collection_name=self.collection_name,
             prefetch=prefetches if prefetches else None,
             query=final_query,
-            using=DENSE_VECTOR_NAME
-            if mode == "dense"
-            else (SPARSE_VECTOR_NAME if mode == "sparse" else None),
+            using=None,
             query_filter=search_filter
-            if mode != "hybrid"
-            else None,  # Filter applied in prefetch for hybrid
+            if mode not in ["hybrid", "dense", "sparse"]
+            else None,
             limit=limit,
             with_payload=with_payload,
             with_vectors=False,
@@ -224,9 +303,7 @@ class JAVSearchEngine:
         exclude_codes: Optional[List[str]] = None,
         exact: bool = False,
     ) -> List[Dict]:
-        """
-        Retrieve facets for a specific payload key, optionally filtered by codes.
-        """
+        """Retrieve facets for a specific payload key."""
         must_conditions = []
         must_not_conditions = []
 
@@ -254,7 +331,7 @@ class JAVSearchEngine:
             )
 
         response = self.client.facet(
-            collection_name=COLLECTION_NAME,
+            collection_name=self.collection_name,
             key=key,
             limit=limit,
             facet_filter=facet_filter,
@@ -366,7 +443,14 @@ def main():
         type=str,
         default="hybrid",
         choices=["dense", "sparse", "hybrid"],
-        help="Search mode: 'dense' (semantic), 'sparse' (keyword), or 'hybrid' (both)",
+        help="Search mode",
+    )
+    parser.add_argument(
+        "-col",
+        "--collection",
+        type=str,
+        default=DEFAULT_COLLECTION,
+        help="Collection name to search",
     )
 
     # Filtering Arguments
@@ -385,13 +469,39 @@ def main():
         help="Exclude these codes from search",
     )
 
+    # Weight Arguments
+    parser.add_argument(
+        "--title-weight",
+        type=float,
+        default=3.0,
+        help="Weight for title DENSE vector",
+    )
+    parser.add_argument(
+        "--details-weight",
+        type=float,
+        default=1.0,
+        help="Weight for details DENSE vector",
+    )
+    parser.add_argument(
+        "--title-sparse-weight",
+        type=float,
+        default=3.0,
+        help="Weight for title SPARSE vector",
+    )
+    parser.add_argument(
+        "--details-sparse-weight",
+        type=float,
+        default=1.0,
+        help="Weight for details SPARSE vector",
+    )
+
     # Payload Arguments
     parser.add_argument(
         "-pf",
         "--payload-fields",
         nargs="+",
         default=None,
-        help="Specific payload fields to retrieve (e.g., code title genres). If omitted, returns all.",
+        help="Specific payload fields to retrieve",
     )
 
     # Facet Analysis Arguments
@@ -400,7 +510,7 @@ def main():
         "--facet-keys",
         nargs="+",
         default=[],
-        help="Payload keys to analyze facets for (e.g., code genres release_date)",
+        help="Payload keys to analyze facets for",
     )
     parser.add_argument(
         "-fl",
@@ -413,7 +523,7 @@ def main():
         "-fe",
         "--facet-exact",
         action="store_true",
-        help="Use exact counting for facets (slower but precise)",
+        help="Use exact counting for facets",
     )
 
     args = parser.parse_args()
@@ -422,7 +532,7 @@ def main():
     if not args.queries and not args.facet_keys:
         args.queries = ["wife cuckold", "mother son"]
 
-    engine = JAVSearchEngine()
+    engine = JAVSearchEngine(collection_name=args.collection)
     all_results = {}
 
     # --- Facet Analysis Phase ---
@@ -475,6 +585,10 @@ def main():
                     include_codes=args.include_codes if args.include_codes else None,
                     exclude_codes=args.exclude_codes if args.exclude_codes else None,
                     payload_fields=args.payload_fields,
+                    title_weight=args.title_weight,
+                    details_weight=args.details_weight,
+                    title_sparse_weight=args.title_sparse_weight,
+                    details_sparse_weight=args.details_sparse_weight,
                 )
                 all_results[task_name] = results
 
@@ -503,12 +617,17 @@ def main():
         "exclude_codes": args.exclude_codes,
         "limit": args.limit,
         "mode": args.mode,
-        "collection": COLLECTION_NAME,
+        "collection": args.collection,
+        "weights": {
+            "title_dense": args.title_weight,
+            "details_dense": args.details_weight,
+            "title_sparse": args.title_sparse_weight,
+            "details_sparse": args.details_sparse_weight,
+        },
     }
     save_results_to_json("input_config.json", input_config)
 
     if all_results:
-        # Summary counts
         summary = {}
         for k, v in all_results.items():
             summary[k] = len(v)
