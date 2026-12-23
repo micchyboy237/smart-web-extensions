@@ -15,6 +15,32 @@ function app() {
       url: g.url || g.url_uncnsrd || g.url_engsub || null,
     };
   }
+
+  const playing = new Map(); // key -> <video> currently loaded
+  const visible = new Set(); // keys of fully visible cards
+  let viewportObserver = null;
+  let settleTimer = null;
+
+  function startVideo(key, el) {
+    if (!el.getAttribute("src")) {
+      if (!el.dataset.src) return;
+      el.src = el.dataset.src;
+    }
+    el.muted = true; // required for autoplay
+    playing.set(key, el);
+    if (el.paused) el.play()?.catch(() => {});
+  }
+  function releaseVideo(key, el) {
+    el.pause();
+    el.removeAttribute("src");
+    el.load(); // aborts the download and frees the buffer
+    playing.delete(key);
+  }
+  function resetVisibility() {
+    clearTimeout(settleTimer);
+    visible.clear();
+  }
+
   return {
     // ── state ──
     mode: "search", // Only search mode remains
@@ -60,7 +86,9 @@ function app() {
     // ── preview state ──
     showPreview: null,
     holdPreviews: [],
-    _previewPlayer: null,
+    autoplayAll: false,
+    autoPreviews: [],
+    pageHidden: document.hidden,
     _gen: 0,
     boot() {
       this.hydrateFromURL();
@@ -140,14 +168,14 @@ function app() {
       this.$watch("items", () => {
         this.$nextTick(() => {
           this.refreshIcons();
+          this.observeCards();
         });
       });
       this.$watch("detail.open", () =>
         this.$nextTick(() => this.refreshIcons()),
       );
-      this.$watch("showPreview", (key) => {
-        this._pauseCurrentPreview();
-        if (key) this.$nextTick(() => this._playPreview(key));
+      document.addEventListener("visibilitychange", () => {
+        this.pageHidden = document.hidden;
       });
     },
     refreshIcons() {
@@ -157,75 +185,92 @@ function app() {
     _previewKeyOf(item) {
       return item?.id ? `home-0-${item.id}` : null;
     },
-    _isPreviewActive(key) {
-      return (
-        !!key && (this.showPreview === key || this.holdPreviews.includes(key))
+    _activeKeys() {
+      const covered =
+        this.pageHidden ||
+        this.filtersOpen ||
+        this.genresModalOpen ||
+        this.codesModalOpen ||
+        this.detail.open;
+      if (covered) return new Set();
+      return new Set(
+        [this.showPreview, ...this.holdPreviews, ...this.autoPreviews].filter(
+          Boolean,
+        ),
       );
     },
     isPreviewActive(key) {
-      return this._isPreviewActive(key);
+      return this._activeKeys().has(key);
     },
-    _previewEl(key) {
-      if (!key) return null;
-      return document.getElementById(`preview-${key}`);
+    // Single place that starts and stops videos (run by x-effect)
+    syncPreviews() {
+      const wanted = this._activeKeys();
+      this.$nextTick(() => {
+        for (const [key, el] of playing) {
+          if (!wanted.has(key) || !el.isConnected) releaseVideo(key, el);
+        }
+        for (const key of wanted) {
+          const el = document.getElementById(`preview-${key}`);
+          if (el) startVideo(key, el);
+        }
+      });
     },
-    _pauseCurrentPreview() {
-      const el = this._previewPlayer;
-      if (el && !el.paused) {
-        try {
-          el.pause();
-        } catch {}
-      }
-      this._previewPlayer = null;
+    toggleAutoplayAll() {
+      this.autoplayAll = !this.autoplayAll;
+      this.holdPreviews = [];
+      this.autoPreviews = [];
+      this.observeCards();
+    },
+    observeCards() {
+      viewportObserver?.disconnect();
+      viewportObserver = null;
+      resetVisibility();
+      if (!this.autoplayAll) return;
+      const headerHeight = document.querySelector("header")?.offsetHeight ?? 0;
+      viewportObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const key = entry.target.dataset.previewKey;
+            // 0.99 tolerates sub-pixel rounding
+            if (entry.isIntersecting && entry.intersectionRatio >= 0.99) {
+              visible.add(key);
+            } else {
+              visible.delete(key);
+            }
+          }
+          // Wait for scrolling to settle so passing cards aren't downloaded
+          clearTimeout(settleTimer);
+          settleTimer = setTimeout(() => {
+            this.autoPreviews = [...visible];
+          }, 150);
+        },
+        { rootMargin: `-${headerHeight}px 0px 0px 0px`, threshold: [0, 0.99] },
+      );
+      document
+        .querySelectorAll("article[data-preview-key]")
+        .forEach((card) => viewportObserver.observe(card));
     },
     setPreview(key) {
-      const next = key || null;
-      if (this.showPreview === next) return;
-      this._pauseCurrentPreview();
-      this.showPreview = next;
-    },
-    _playPreview(key) {
-      const el = this._previewEl(key);
-      if (!el) return;
-      this._previewPlayer = el;
-      try {
-        const p = el.play();
-        if (p && typeof p.catch === "function") p.catch(() => {});
-      } catch {}
-    },
-    playPreview(key) {
-      this._playPreview(key);
-    },
-    _holdPreview(key) {
-      if (!key || this.holdPreviews.includes(key)) return;
-      this.holdPreviews = [...this.holdPreviews, key];
-    },
-    _releaseHoldPreview(key) {
-      if (!key) return;
-      this.holdPreviews = this.holdPreviews.filter((k) => k !== key);
+      this.showPreview = key || null;
     },
     clickPreview(key) {
-      if (!key) return;
-      if (this.holdPreviews.includes(key)) {
-        this._releaseHoldPreview(key);
-        if (this.showPreview !== key) this._pauseCurrentPreview();
-        return;
-      }
-      this._holdPreview(key);
-      if (this.showPreview !== key) {
-        this._pauseCurrentPreview();
-        this._playPreview(key);
-      }
+      // Pinning is unnecessary while visible cards already play
+      if (!key || this.autoplayAll) return;
+      this.holdPreviews = this.holdPreviews.includes(key)
+        ? this.holdPreviews.filter((k) => k !== key)
+        : [...this.holdPreviews, key];
     },
     previewError(key) {
-      this._pauseCurrentPreview();
+      visible.delete(key);
       if (this.showPreview === key) this.showPreview = null;
       this.holdPreviews = this.holdPreviews.filter((k) => k !== key);
+      this.autoPreviews = this.autoPreviews.filter((k) => k !== key);
     },
     clearPreviews() {
-      this._pauseCurrentPreview();
+      resetVisibility();
       this.showPreview = null;
       this.holdPreviews = [];
+      this.autoPreviews = [];
     },
     // ── URL Sync ──
     hydrateFromURL() {

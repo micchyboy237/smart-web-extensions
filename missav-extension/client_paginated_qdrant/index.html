@@ -48,6 +48,7 @@
     class="bg-ink-950 text-slate-200 min-h-screen bg-grain antialiased"
     x-data="app()"
     x-init="boot()"
+    x-effect="syncPreviews()"
     x-cloak
   >
     <!-- ═══════════════════ TOP NAV ═══════════════════ -->
@@ -446,6 +447,25 @@
             </div>
             <!-- active filter pills -->
             <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="autoplayAll.toString()"
+                @click="toggleAutoplayAll()"
+                class="inline-flex items-center gap-2 rounded-full border border-white/10 bg-ink-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 focus-visible:ring-2 focus-visible:ring-accent-500"
+                title="Play all previews that are fully in view"
+              >
+                <span>Play visible</span>
+                <span
+                  class="relative h-3.5 w-6 rounded-full transition-colors"
+                  :class="autoplayAll ? 'bg-accent-500' : 'bg-ink-600'"
+                >
+                  <span
+                    class="absolute left-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-transform"
+                    :class="autoplayAll ? 'translate-x-2.5' : ''"
+                  ></span>
+                </span>
+              </button>
               <div
                 class="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-ink-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-400"
                 title="Diversify results (MMR)"
@@ -566,6 +586,7 @@
             >
               <template x-for="(v, idx) in items" :key="v.id + '-' + idx">
                 <article
+                  :data-preview-key="v.id ? `home-0-${v.id}` : null"
                   class="card-enter group relative flex flex-col overflow-hidden rounded-2xl border border-white/5 bg-ink-900 transition-all duration-300 hover:-translate-y-1 hover:border-accent-500/30 hover:shadow-glow"
                   :style="`animation-delay:${Math.min(idx, 10) * 25}ms`"
                 >
@@ -578,7 +599,7 @@
                   >
                     <!-- Video Preview -->
                     <video
-                      :src="v.preview"
+                      :data-src="v.preview"
                       :id="`preview-home-0-${v.id}`"
                       :class="{ hidden: !isPreviewActive(`home-0-${v.id}`) }"
                       class="preview absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-105"
@@ -587,7 +608,6 @@
                       playsinline
                       preload="none"
                       @error="previewError(`home-0-${v.id}`)"
-                      @loadeddata="isPreviewActive(`home-0-${v.id}`) && playPreview(`home-0-${v.id}`)"
                     ></video>
 
                     <!-- Static Image -->
