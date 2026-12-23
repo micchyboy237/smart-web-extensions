@@ -101,32 +101,40 @@ class QueryService:
         else:
             raise ValueError(f"Unknown search mode: {mode}")
 
-        # If MMR is enabled, override with MMR query
+        # ✅ Apply MMR on top of the base search
         if mmr_params and mmr_params.get("enabled"):
             diversity = mmr_params.get("diversity", 0.5)
             candidates_limit = mmr_params.get("candidates_limit", 100)
-            dense_vector = self.embedding_service.embed_query(query)
+
+            # For MMR, we need to use dense vectors
+            if mode != "dense":
+                dense_vector = self.embedding_service.embed_query(query)
+
             mmr_query = models.NearestQuery(
-                nearest=dense_vector,
+                nearest=dense_vector if mode != "dense" else final_query,
                 mmr=models.Mmr(diversity=diversity, candidates_limit=candidates_limit),
             )
             final_query = mmr_query
             using_vector = self.dense_vector_name
 
+            # Clear prefetches since MMR uses a different query structure
+            prefetches = []
+
         search_limit = limit + 1
+
+        # ✅ FIXED: Always apply the filter, regardless of MMR status
         results = self.client.query_points(
             collection_name=self.collection_name,
             prefetch=prefetches if prefetches else None,
             query=final_query,
             using=using_vector,
-            query_filter=search_filter
-            if mode != "hybrid" and not (mmr_params and mmr_params.get("enabled"))
-            else None,
+            query_filter=search_filter,  # ✅ Always apply filter
             limit=search_limit,
             offset=offset,
             with_payload=with_payload,
             with_vectors=False,
         )
+
         return self._process_results(results, limit, offset)
 
     def search_by_video_id(
