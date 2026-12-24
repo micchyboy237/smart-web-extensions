@@ -519,11 +519,18 @@ function app() {
       }
       // Remove already selected codes
       filtered = filtered.filter((c) => !currentCodes.includes(c.code));
+
       this.codeSuggestions = filtered.slice(0, 10);
-      if (this.codeSuggestions.length === 0) {
+
+      // ✅ FIX: Automatically show dropdown if there are suggestions
+      if (this.codeSuggestions.length > 0) {
+        this.showCodeDropdown = true;
+        if (this.highlightedIndex >= this.codeSuggestions.length) {
+          this.highlightedIndex = this.codeSuggestions.length - 1;
+        }
+      } else {
+        this.showCodeDropdown = false;
         this.highlightedIndex = -1;
-      } else if (this.highlightedIndex >= this.codeSuggestions.length) {
-        this.highlightedIndex = this.codeSuggestions.length - 1;
       }
     },
 
@@ -820,34 +827,59 @@ function app() {
 
     async fetchFacets() {
       try {
-        // Fetch Codes
-        const codesRes = await fetch(`${API}/facets/`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ key: "code", limit: 50000, exact: true }),
+        // Helper to build URL with query params
+        const buildUrl = (path, params) => {
+          const queryParams = new URLSearchParams(params);
+          return `${API}/facets/${path}?${queryParams}`;
+        };
+
+        // 1. Fetch Codes
+        const codesParams = { limit: 50000, exact: true };
+        const codesRes = await fetch(buildUrl("code", codesParams), {
+          method: "GET",
         });
+
+        if (!codesRes.ok)
+          throw new Error(`Failed to fetch codes: ${codesRes.statusText}`);
         const codesData = await codesRes.json();
+
         this.facets.codes = (codesData.hits || [])
           .map((h) => ({ code: h.value, count: h.count }))
           .filter((c) => c.count >= 10);
         this.codeSuggestions = this.facets.codes.slice(0, 10);
 
-        // Fetch Genres
-        const genresRes = await fetch(`${API}/facets/`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ key: "genres", limit: 1000, exact: false }),
+        // 2. Fetch Genres
+        const genresParams = { limit: 1000, exact: false };
+        const genresRes = await fetch(buildUrl("genres", genresParams), {
+          method: "GET",
         });
+
+        if (!genresRes.ok)
+          throw new Error(`Failed to fetch genres: ${genresRes.statusText}`);
         const genresData = await genresRes.json();
+
         this.allGenres = (genresData.hits || [])
           .map((h) => ({ name: h.value, count: h.count }))
           .filter((g) => g.count >= 10);
         this.facets.genres = this.allGenres.slice(0, 20); // Show top 20 in sidebar
 
-        // Years are not directly supported as a facet key in the same way unless indexed properly.
-        this.facets.years = [];
+        // 3. Fetch Years
+        const yearsParams = { limit: 50 };
+        const yearsRes = await fetch(buildUrl("release_year", yearsParams), {
+          method: "GET",
+        });
+
+        if (!yearsRes.ok)
+          throw new Error(`Failed to fetch years: ${yearsRes.statusText}`);
+        const yearsData = await yearsRes.json();
+
+        this.facets.years = (yearsData.hits || []).map((h) => ({
+          year: h.value,
+          count: h.count,
+        }));
       } catch (e) {
         console.error("Failed to fetch facets", e);
+        this.toast("error", "Failed to load filters");
       }
     },
 
