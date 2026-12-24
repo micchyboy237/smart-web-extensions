@@ -19,6 +19,7 @@ from qdrant_client.models import (
     DatetimeRange,
     FieldCondition,
     Filter,
+    IsEmptyCondition,
     IsNullCondition,
     MatchAny,
     MatchValue,
@@ -344,45 +345,88 @@ def example_7_complex_combined_filter(client):
             print(f"  ❌ No recent 'jukd' videos found at all.")
 
 
-def example_8_null_release_date_filter(client):
+def example_8_null_genres_filter(client):
     """
-    Example 8: Filter by Null Field
-    Use Case: Find videos where the release_date is explicitly NULL.
+    Example 8: Filter by Null Field (genres)
+    Use Case: Find videos where the genres field is explicitly NULL.
     Note: This is different from IsEmpty. IsNull matches only if the key exists
     but has a null value. IsEmpty matches if the key is missing, null, or an empty array.
     """
     print("\n" + "=" * 60)
-    print("EXAMPLE 8: Filter by Null Release Date")
+    print("EXAMPLE 8: Filter by Null Genres")
     print("=" * 60)
 
-    # Create a filter that matches points where 'release_date' is NULL
-    null_date_filter = Filter(
-        must=[IsNullCondition(is_null=PayloadField(key="release_date"))]
+    # Create a filter that matches points where 'genres' is NULL
+    null_genres_filter = Filter(
+        must=[IsNullCondition(is_null=PayloadField(key="genres"))]
     )
 
     results = client.query_points(
         collection_name="jav_videos_v2",
-        query_filter=null_date_filter,
+        query_filter=null_genres_filter,
         limit=5,
         with_payload=True,
         with_vectors=False,
     )
 
-    print(f"\n🔍 Searching for videos where 'release_date' is NULL")
+    print(f"\n🔍 Searching for videos where 'genres' is NULL")
     print("-" * 40)
 
     if results.points:
-        print(f"  ✅ Found {len(results.points)} videos with NULL release dates:")
+        print(f"  ✅ Found {len(results.points)} videos with NULL genres:")
         for point in results.points:
             payload = point.payload
             print(f"     - [{payload.get('code')}] {payload.get('title', 'N/A')[:40]}")
-            print(f"       Release Date: {payload.get('release_date')}")
+            print(f"       Genres: {payload.get('genres')}")
     else:
-        print(f"  ℹ️  No videos found with NULL release dates.")
+        print(f"  ℹ️  No videos found with NULL genres.")
         print(
             f"  💡 Note: If you want to find videos where the field is missing entirely,"
         )
         print(f"  use IsEmptyCondition instead of IsNullCondition.")
+
+
+def example_9_empty_release_date_filter(client):
+    """
+    Example 9: Filter by Empty Field (release_date)
+    Use Case: Find videos where the release_date field is missing, null, or empty.
+    Note: IsEmptyCondition matches if the key is missing, null, or an empty array.
+    This is broader than IsNullCondition which only matches explicit null values.
+    """
+    print("\n" + "=" * 60)
+    print("EXAMPLE 9: Filter by Empty Release Date")
+    print("=" * 60)
+
+    # Create a filter that matches points where 'release_date' is empty/missing/null
+    empty_date_filter = Filter(
+        must=[IsEmptyCondition(is_empty=PayloadField(key="release_date"))]
+    )
+
+    results = client.query_points(
+        collection_name="jav_videos_v2",
+        query_filter=empty_date_filter,
+        limit=5,
+        with_payload=True,
+        with_vectors=False,
+    )
+
+    print(f"\n🔍 Searching for videos where 'release_date' is EMPTY or MISSING")
+    print("-" * 40)
+
+    if results.points:
+        print(
+            f"  ✅ Found {len(results.points)} videos with empty/missing release dates:"
+        )
+        for point in results.points:
+            payload = point.payload
+            print(f"     - [{payload.get('code')}] {payload.get('title', 'N/A')[:40]}")
+            print(f"       Release Date: {payload.get('release_date')!r}")
+    else:
+        print(f"  ℹ️  No videos found with empty/missing release dates.")
+        print(
+            f"  💡 Note: IsEmptyCondition is broader than IsNullCondition — it matches"
+        )
+        print(f"  missing keys, null values, and empty arrays.")
 
 
 def main():
@@ -399,7 +443,8 @@ def main():
         example_5_high_episode_count_filter(client)
         example_6_exclude_studios_filter(client)
         example_7_complex_combined_filter(client)
-        example_8_null_release_date_filter(client)
+        example_8_null_genres_filter(client)
+        example_9_empty_release_date_filter(client)
 
         print("\n" + "=" * 60)
         print("✅ All examples completed successfully!")
