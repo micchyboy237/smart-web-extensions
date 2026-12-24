@@ -8,6 +8,7 @@ get_videos_by_code, writing split dense + IDF sparse vectors.
 import argparse
 import logging
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
