@@ -741,53 +741,9 @@ function app() {
     },
 
     buildParams(reset) {
-      // Check if we're in similarity search mode
-      if (this.mode === "similarity") {
-        const body = {
-          video_id: this.similarityTarget.toLowerCase(),
-          limit: PAGE_SIZE,
-          include_codes:
-            this._codeList().length > 0 ? this._codeList() : undefined,
-          payload_fields: [
-            "code",
-            "episode",
-            "title",
-            "genres",
-            "release_date",
-            "thumbnail",
-            "url",
-            "url_uncnsrd",
-            "url_engsub",
-            "video_id",
-            "preview",
-          ],
-          weights: this.weights,
-        };
-        if (!reset && this.offset) {
-          body.offset = this.offset;
-        }
-        // ✅ Apply Diversity (MMR) to Similarity Search
-        const divLevel = DIVERSITY_LEVELS[this.diversity] ?? 0;
-        if (divLevel > 0) {
-          body.mmr = {
-            enabled: true,
-            diversity: divLevel,
-            candidates_limit: 100,
-          };
-        }
-        return {
-          kind: "similarity",
-          path: `/search/similarity`,
-          method: "POST",
-          body: body,
-        };
-      }
-
-      // Standard Search Logic
-      const body = {
-        query: this.lastQuery || "",
+      // Common body structure for both modes
+      const baseBody = {
         limit: PAGE_SIZE,
-        mode: this.searchMode,
         include_codes:
           this._codeList().length > 0 ? this._codeList() : undefined,
         payload_fields: [
@@ -804,24 +760,52 @@ function app() {
           "preview",
         ],
         weights: this.weights,
+        // --- ADD MISSING FILTERS HERE ---
+        genres:
+          this.filters.genres.length > 0 ? this.filters.genres : undefined,
+        genres_mode: this.filters.genresMode, // "any" or "all"
+        date_from: this.filters.from || undefined,
+        date_to: this.filters.to || undefined,
+        completion_filter: this.filters.completionFilter,
       };
+
       if (!reset && this.offset) {
-        body.offset = this.offset;
+        baseBody.offset = this.offset;
       }
-      // ✅ Apply Diversity (MMR) to Standard Search
+
+      // Apply Diversity (MMR)
       const divLevel = DIVERSITY_LEVELS[this.diversity] ?? 0;
       if (divLevel > 0) {
-        body.mmr = {
+        baseBody.mmr = {
           enabled: true,
           diversity: divLevel,
           candidates_limit: 100,
         };
       }
+
+      // Check if we're in similarity search mode
+      if (this.mode === "similarity") {
+        return {
+          kind: "similarity",
+          path: `/search/similarity`,
+          method: "POST",
+          body: {
+            ...baseBody,
+            video_id: this.similarityTarget.toLowerCase(),
+          },
+        };
+      }
+
+      // Standard Search Logic
       return {
         kind: "grouped",
         path: `/search/`,
         method: "POST",
-        body: body,
+        body: {
+          ...baseBody,
+          query: this.lastQuery || "",
+          mode: this.searchMode,
+        },
       };
     },
 

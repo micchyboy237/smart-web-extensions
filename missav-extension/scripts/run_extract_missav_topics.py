@@ -68,9 +68,17 @@ def main():
     TOPICS_CSV = OUTPUT_DIR / "topics.csv"
     DOCUMENT_TOPICS_FILE = OUTPUT_DIR / "document_topics.json"
     REPRESENTATIVE_DOCS_FILE = OUTPUT_DIR / "representative_documents.json"
+    VOCAB_FILE = OUTPUT_DIR / "vocab.json"
+
+    # Visualization figure files
     TOPIC_BARCHARTS_FILE = OUTPUT_DIR / "topic_barcharts.html"
     TOPIC_MAP_FILE = OUTPUT_DIR / "topic_map.html"
+    TOPIC_WORDCLOUDS_FILE = OUTPUT_DIR / "topic_wordclouds.html"
     DOCUMENT_MAP_FILE = OUTPUT_DIR / "document_map.html"
+    DOCUMENT_TOPIC_DIST_FILE = OUTPUT_DIR / "document_topic_distribution.html"
+    DOCUMENT_TOPIC_TIMELINE_FILE = OUTPUT_DIR / "document_topic_timeline.html"
+    WORD_MAP_FILE = OUTPUT_DIR / "word_map.html"
+    WORD_ASSOCIATION_FILE = OUTPUT_DIR / "word_association_barchart.html"
 
     saved_files: list[Path] = []
 
@@ -81,8 +89,9 @@ def main():
         saved_files.append(path)
 
     def write_figure(path: Path, figure) -> None:
-        figure.write_html(path, include_plotlyjs="cdn")
-        saved_files.append(path)
+        if figure is not None:
+            figure.write_html(path, include_plotlyjs="cdn")
+            saved_files.append(path)
 
     results: ClusterTopicsResult = cluster_topics(
         code=args.code,
@@ -115,7 +124,6 @@ def main():
     write_json(SCORED_DOCS_FILE, results["scored_results"])
     console.print(f"💾 Saved scored documents ({len(results['scored_results'])})")
 
-    # CHANGED: include id / video_id / url for each sorted document
     write_json(
         SORTED_INPUT_FILE,
         {
@@ -143,8 +151,6 @@ def main():
         REPRESENTATIVE_DOCS_FILE,
         {"top_k": None, "topics": results["representative_topics"]},
     )
-
-    # NEW: quick check that every representative doc has its video id
     rep_total = sum(len(t["documents"]) for t in results["representative_topics"])
     rep_with_id = sum(
         1
@@ -160,6 +166,7 @@ def main():
     topics_df = model.topics_df(top_k=args.top_k, show_scores=True)
     topics_df.to_csv(TOPICS_CSV, index=False)
     saved_files.append(TOPICS_CSV)
+
     write_json(
         DOCUMENT_TOPICS_FILE,
         {
@@ -170,26 +177,48 @@ def main():
     )
     console.print(f"💾 Saved {len(results['topics'])} topics and document assignments")
 
+    # Save vocabulary
+    vocab = results["topic_data"]["vocab"]
+    vocab_list = vocab.tolist() if hasattr(vocab, "tolist") else list(vocab)
+    write_json(VOCAB_FILE, {"vocab_size": len(vocab_list), "vocab": vocab_list})
+    console.print(f"💾 Saved vocabulary ({len(vocab_list)} words)")
+
     topic_names = [str(name) for name in model.topic_names]
     topic_table = Table(title="Extracted topics", show_lines=True)
     topic_table.add_column("ID", justify="right", style="blue")
     topic_table.add_column("Name", style="cyan")
     topic_table.add_column("Rep. docs", justify="right", style="green")
-    topic_table.add_column("Top words", style="magenta", max_width=80)
+    topic_table.add_column(
+        "Top words (Score | DocCount | %)", style="magenta", max_width=100
+    )
     for topic in results["topics"]:
-        words = ", ".join(item["word"] for item in topic["words"][: args.top_k])
+        words_display = []
+        for item in topic["words"][: args.top_k]:
+            w = item["word"]
+            s = f"{item['score']:.2f}"
+            c = item.get("doc_count", 0)
+            p = item.get("doc_percentage", 0.0)
+            words_display.append(f"{w}({s})[{c}]({p:.1f}%)")
+        words_str = ", ".join(words_display)
         topic_name = topic_names[topic["topic_id"]]
         topic_table.add_row(
             str(topic["topic_id"]),
             topic_name,
             str(topic["representative_document_count"]),
-            words,
+            words_str,
         )
     console.print(topic_table)
 
-    write_figure(TOPIC_BARCHARTS_FILE, results["figures"]["barcharts"])
-    write_figure(TOPIC_MAP_FILE, results["figures"]["topic_map"])
-    write_figure(DOCUMENT_MAP_FILE, results["figures"]["document_map"])
+    # Save all visualization figures
+    figures = results["figures"]
+    write_figure(TOPIC_BARCHARTS_FILE, figures["barcharts"])
+    write_figure(TOPIC_MAP_FILE, figures["topic_map"])
+    write_figure(TOPIC_WORDCLOUDS_FILE, figures["topic_wordclouds"])
+    write_figure(DOCUMENT_MAP_FILE, figures["document_map"])
+    write_figure(DOCUMENT_TOPIC_DIST_FILE, figures["document_topic_distribution"])
+    write_figure(DOCUMENT_TOPIC_TIMELINE_FILE, figures["document_topic_timeline"])
+    write_figure(WORD_MAP_FILE, figures["word_map"])
+    write_figure(WORD_ASSOCIATION_FILE, figures["word_association_barchart"])
     console.print("💾 Saved visualization figures")
 
     console.print("\n[bold green]📂 Saved files:[/bold green]")

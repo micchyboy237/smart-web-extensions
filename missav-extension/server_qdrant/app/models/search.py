@@ -12,7 +12,7 @@ class MmrParams(BaseModel):
 
 
 class VectorWeights(BaseModel):
-    """Weights for different vector fields. Values should sum to 1.0 ideally, but relative values work."""
+    """Weights for different vector fields."""
 
     title_dense: float = 0.4
     details_dense: float = 0.2
@@ -29,8 +29,14 @@ class BaseSearchRequest(BaseModel):
     payload_fields: Optional[List[str]] = None
     mmr: Optional[MmrParams] = None
     offset: Optional[int] = None
-    # New field for weights
     weights: Optional[VectorWeights] = None
+
+    # --- NEW FILTERS ---
+    genres: Optional[List[str]] = None
+    genres_mode: Literal["any", "all"] = "any"  # "any" = OR, "all" = AND
+    date_from: Optional[str] = None  # ISO Format Date String
+    date_to: Optional[str] = None  # ISO Format Date String
+    completion_filter: Literal["all", "complete", "incomplete"] = "all"
 
 
 class SearchRequest(BaseSearchRequest):

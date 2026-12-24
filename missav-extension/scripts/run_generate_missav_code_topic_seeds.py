@@ -4,44 +4,12 @@ from pathlib import Path
 import pandas as pd  # Add this import
 from jet.adapters.turftopic.chat import LlamaCppAnalyzer
 from jet.adapters.turftopic.embed import LlamaCppEncoder
+from jet.adapters.turftopic.examples.advanced.dynamic_seed_llm_expansion import (
+    generate_dynamic_seeds,
+)
 from jet.adapters.turftopic.missav import get_missav_video_records_by_code
-from sklearn.feature_extraction.text import CountVectorizer
-from turftopic import KeyNMF
 
 OUTPUT_DIR = Path(__file__).parent / "generated" / Path(__file__).stem
-
-
-def generate_dynamic_seeds(corpus, initial_seed, encoder, analyzer, n_iterations=2):
-    current_seed = initial_seed
-    vectorizer = CountVectorizer(min_df=1, max_df=0.95, stop_words="english")
-    final_model = None  # Initialize
-
-    for i in range(n_iterations):
-        print(f"\n--- Iteration {i + 1} with Seed: '{current_seed}' ---")
-        model = KeyNMF(
-            n_components=5,
-            top_n=10,
-            encoder=encoder,
-            vectorizer=vectorizer,
-            seed_phrase=current_seed,
-            seed_exponent=2.0,
-            random_state=42,
-        )
-        model.fit_transform(corpus)
-
-        print("Analyzing topics for refinement...")
-        analysis = model.analyze_topics(analyzer, use_documents=True)
-        df = analysis.to_df()
-
-        if not df.empty:
-            next_seed_candidate = df["topic_names"].iloc[0]
-            print(f"LLM Suggested Next Focus: {next_seed_candidate}")
-            current_seed = f"{initial_seed} specifically {next_seed_candidate}"
-            final_model = model  # Keep track of the last fitted model
-        else:
-            break
-
-    return final_model
 
 
 def save_results(model, records, output_dir):

@@ -11,7 +11,6 @@ router = APIRouter(prefix="/search", tags=["Search"])
 async def search_videos(
     request: SearchRequest, client: QdrantClient = Depends(get_qdrant_client)
 ):
-    """Text-based search using dense, sparse, or hybrid modes."""
     service = QueryService(client)
     try:
         mmr_dict = request.mmr.dict() if request.mmr else None
@@ -27,6 +26,12 @@ async def search_videos(
             mmr_params=mmr_dict,
             offset=request.offset,
             weights=weights_dict,
+            # Pass new filters
+            genres=request.genres,
+            genres_mode=request.genres_mode,
+            date_from=request.date_from,
+            date_to=request.date_to,
+            completion_filter=request.completion_filter,
         )
         return SearchResponse(
             results=results, next_offset=next_offset, total_results_in_page=len(results)
@@ -39,7 +44,6 @@ async def search_videos(
 async def search_by_similarity(
     request: SimilaritySearchRequest, client: QdrantClient = Depends(get_qdrant_client)
 ):
-    """Find similar items based on a video_id (e.g., 'siro-001')."""
     service = QueryService(client)
     try:
         mmr_dict = request.mmr.dict() if request.mmr else None
@@ -54,6 +58,12 @@ async def search_by_similarity(
             mmr_params=mmr_dict,
             offset=request.offset,
             weights=weights_dict,
+            # Pass new filters
+            genres=request.genres,
+            genres_mode=request.genres_mode,
+            date_from=request.date_from,
+            date_to=request.date_to,
+            completion_filter=request.completion_filter,
         )
         return SearchResponse(
             results=results, next_offset=next_offset, total_results_in_page=len(results)

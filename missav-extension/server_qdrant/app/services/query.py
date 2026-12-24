@@ -55,9 +55,22 @@ class QueryService:
         mmr_params: Optional[Dict] = None,
         offset: Optional[int] = None,
         weights: Optional[Dict] = None,
+        genres: Optional[List[str]] = None,
+        genres_mode: str = "any",
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        completion_filter: str = "all",
     ) -> Tuple[List[Dict], Optional[int]]:
         """Search videos using text query with split vector support and custom weights."""
-        search_filter = FilterBuilder.build(include_codes, exclude_codes)
+        search_filter = FilterBuilder.build(
+            include_codes=include_codes,
+            exclude_codes=exclude_codes,
+            genres=genres,
+            genres_mode=genres_mode,
+            date_from=date_from,
+            date_to=date_to,
+            completion_filter=completion_filter,
+        )
 
         with_payload = True
         if payload_fields:
@@ -224,7 +237,6 @@ class QueryService:
             with_payload=with_payload,
             with_vectors=False,
         )
-
         return self._process_results(results, limit, offset)
 
     def search_by_video_id(
@@ -237,13 +249,27 @@ class QueryService:
         mmr_params: Optional[Dict] = None,
         offset: Optional[int] = None,
         weights: Optional[Dict] = None,  # Unused for similarity search currently
+        genres: Optional[List[str]] = None,
+        genres_mode: str = "any",
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        completion_filter: str = "all",
     ) -> Tuple[List[Dict], Optional[int]]:
         """Search for similar items using a video_id."""
         point_id = self._get_point_id_by_video_id(video_id)
         if not point_id:
             raise ValueError(f"Video ID '{video_id}' not found in collection")
 
-        search_filter = FilterBuilder.build(include_codes, exclude_codes)
+        search_filter = FilterBuilder.build(
+            include_codes=include_codes,
+            exclude_codes=exclude_codes,
+            genres=genres,
+            genres_mode=genres_mode,
+            date_from=date_from,
+            date_to=date_to,
+            completion_filter=completion_filter,
+        )
+
         with_payload = True
         if payload_fields:
             with_payload = models.PayloadSelectorInclude(include=payload_fields)
