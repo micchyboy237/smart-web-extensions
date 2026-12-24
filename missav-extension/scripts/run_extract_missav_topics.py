@@ -50,6 +50,12 @@ def parse_args():
         action="store_true",
         help="Disable LLM-based topic naming (use default keyword names)",
     )
+    parser.add_argument(
+        "--launch-wizard",
+        action="store_true",
+        default=False,
+        help="Launch interactive TopicWizard web app after saving files (default: False)",
+    )
     return parser.parse_args()
 
 
@@ -227,8 +233,28 @@ def main():
             f"   [bold bright_blue][link=file://{path.resolve()}]{path.name}[/link][/bold bright_blue]"
         )
 
-    console.print("\nLaunching TopicWizard...")
-    topicwizard.visualize(topic_data=results["topic_data"])
+    # Launch TopicWizard if requested
+    if args.launch_wizard:
+        console.print("\n[bold cyan]🚀 Launching TopicWizard...[/bold cyan]")
+        try:
+            topicwizard.visualize(topic_data=results["topic_data"])
+        except ValueError as e:
+            console.print(f"[bold red]✗ Failed to launch TopicWizard: {e}[/bold red]")
+            console.print(
+                "[yellow]This may be due to a small vocabulary size. "
+                "All visualizations have been saved as HTML files above.[/yellow]"
+            )
+        except Exception as e:
+            console.print(
+                f"[bold red]✗ Unexpected error launching TopicWizard: {e}[/bold red]"
+            )
+    else:
+        console.print(
+            "\n[dim]TopicWizard not launched. Use --launch-wizard flag to enable it.[/dim]"
+        )
+        console.print(
+            "[bold green]✅ All files saved successfully! Open the HTML files to view visualizations.[/bold green]"
+        )
 
 
 if __name__ == "__main__":
