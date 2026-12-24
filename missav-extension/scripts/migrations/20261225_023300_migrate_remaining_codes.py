@@ -141,9 +141,11 @@ class JAVVideoStore:
 
         points = []
         for i, pid in enumerate(ids):
+            # Dont use old pid cause id needs to be a UUID
+            point_id = str(uuid.uuid4())
             points.append(
                 models.PointStruct(
-                    id=pid,
+                    id=point_id,
                     vector={
                         "title_vector": title_vecs[i],
                         "details_vector": detail_vecs[i],
