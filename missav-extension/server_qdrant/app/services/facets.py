@@ -62,12 +62,11 @@ class FacetService:
     ) -> List[Dict[str, Any]]:
         """
         Get facets for release years using DatetimeRange counts.
+        Results are sorted by year (descending).
         """
         base_filter = FilterBuilder.build(include_codes, exclude_codes)
 
         # Determine range of years to check
-        # If not specified, we'll check a reasonable recent range, e.g., 2000-2030
-        # In a production app, you might want to fetch min/max dates first or make this configurable.
         current_year = datetime.now().year
         check_start = start_year if start_year else 2000
         check_end = end_year if end_year else current_year + 1
@@ -76,8 +75,6 @@ class FacetService:
 
         for year in range(check_start, check_end + 1):
             # Define the range for this specific year
-            # gte: Start of the year (Jan 1, 00:00:00)
-            # lt: Start of the next year (Jan 1, 00:00:00)
             date_range = models.DatetimeRange(
                 gte=f"{year}-01-01T00:00:00Z", lt=f"{year + 1}-01-01T00:00:00Z"
             )
@@ -109,7 +106,7 @@ class FacetService:
                 result = self.client.count(
                     collection_name=self.collection_name,
                     count_filter=final_filter,
-                    exact=False,  # Approximate is faster for facets
+                    exact=False,
                 )
                 if result.count > 0:
                     year_counts.append({"value": year, "count": result.count})
@@ -117,7 +114,7 @@ class FacetService:
                 print(f"Error counting year {year}: {e}")
                 continue
 
-        # Sort by count descending
-        year_counts.sort(key=lambda x: x["count"], reverse=True)
+        # Sort by value (year) descending so newest years are first
+        year_counts.sort(key=lambda x: x["value"], reverse=True)
 
         return year_counts[:limit]
