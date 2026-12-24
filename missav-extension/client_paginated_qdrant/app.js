@@ -373,7 +373,9 @@ function app() {
       this.filters.genres = (p.get("genres") || "").split(",").filter(Boolean);
       const cf = p.get("cf");
       this.filters.completionFilter =
-        cf === "complete" || cf === "incomplete" ? cf : "all";
+        cf === "complete" || cf === "incomplete" || cf === "no_release_date"
+          ? cf
+          : "all";
       const div = p.get("div");
       this.diversity = div && div in DIVERSITY_LEVELS ? div : "off";
     },

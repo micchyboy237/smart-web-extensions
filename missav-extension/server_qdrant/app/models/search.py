@@ -30,13 +30,14 @@ class BaseSearchRequest(BaseModel):
     mmr: Optional[MmrParams] = None
     offset: Optional[int] = None
     weights: Optional[VectorWeights] = None
-
-    # --- NEW FILTERS ---
     genres: Optional[List[str]] = None
-    genres_mode: Literal["any", "all"] = "any"  # "any" = OR, "all" = AND
-    date_from: Optional[str] = None  # ISO Format Date String
-    date_to: Optional[str] = None  # ISO Format Date String
-    completion_filter: Literal["all", "complete", "incomplete"] = "all"
+    genres_mode: Literal["any", "all"] = "any"
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
+    # UPDATED: Added 'no_release_date' to the Literal type
+    completion_filter: Literal["all", "complete", "incomplete", "no_release_date"] = (
+        "all"
+    )
 
 
 class SearchRequest(BaseSearchRequest):

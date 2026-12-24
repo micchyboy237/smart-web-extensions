@@ -42,6 +42,7 @@ class VideoManagementService:
                         key="code", match=models.MatchAny(any=normalized_codes)
                     )
                 )
+
         if video_ids:
             must_conditions.append(
                 models.FieldCondition(
@@ -70,16 +71,16 @@ class VideoManagementService:
 
             for point in points:
                 payload = point.payload or {}
-                is_complete = bool(
-                    payload.get("title")
-                    and payload.get("details")
-                    and payload.get("release_date")
-                    and payload.get("genres")
-                )
 
-                if completion_filter == "complete" and not is_complete:
+                # Check if release_date exists and is truthy
+                has_release_date = bool(payload.get("release_date"))
+
+                # Apply completion_filter logic
+                if completion_filter == "complete" and not has_release_date:
                     continue
-                if completion_filter == "incomplete" and is_complete:
+                if completion_filter == "incomplete" and has_release_date:
+                    continue
+                if completion_filter == "no_release_date" and has_release_date:
                     continue
 
                 item = {"id": str(point.id)}
@@ -91,13 +92,16 @@ class VideoManagementService:
                     item["episode"] = payload.get("episode")
                     item["title"] = payload.get("title")
                     item["video_id"] = payload.get("video_id")
-                    item["complete"] = is_complete
+                    item["complete"] = (
+                        has_release_date  # Simplified complete check for list view
+                    )
 
                 all_points.append(item)
 
             if not next_offset_id:
                 break
             next_offset = next_offset_id
+
             if limit and len(all_points) >= limit:
                 all_points = all_points[:limit]
                 break
@@ -175,11 +179,9 @@ class VideoManagementService:
         points_to_upsert = []
 
         for item in items:
-            # Prepare Texts
             title_part = item.title or ""
             genres_part = ", ".join(item.genres) if item.genres else ""
             title_text = f"{title_part} {genres_part}".strip()
-
             details_text = item.details or ""
 
             if not title_text and not details_text:
@@ -187,7 +189,6 @@ class VideoManagementService:
                 continue
 
             try:
-                # Truncate details if necessary (using LG model tokenizer)
                 truncated_details = (
                     truncate_texts(
                         [details_text],
@@ -199,7 +200,6 @@ class VideoManagementService:
                     else ""
                 )
 
-                # Embed Separately using LG Model
                 title_vec = (
                     jet_embed(
                         [title_text],
@@ -261,6 +261,7 @@ class VideoManagementService:
                         payload=merged_payload,
                     )
                 )
+
             except Exception as e:
                 print(f"Error processing item {item.video_id}: {e}")
                 skipped += 1
