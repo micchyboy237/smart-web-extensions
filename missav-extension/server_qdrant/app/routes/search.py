@@ -15,7 +15,6 @@ async def search_videos(
     try:
         mmr_dict = request.mmr.dict() if request.mmr else None
         weights_dict = request.weights.dict() if request.weights else None
-
         results, next_offset = service.search_videos(
             query=request.query,
             limit=request.limit,
@@ -26,12 +25,12 @@ async def search_videos(
             mmr_params=mmr_dict,
             offset=request.offset,
             weights=weights_dict,
-            # Pass new filters
             genres=request.genres,
             genres_mode=request.genres_mode,
             date_from=request.date_from,
             date_to=request.date_to,
             completion_filter=request.completion_filter,
+            topic_ids=request.topic_ids,
         )
         return SearchResponse(
             results=results, next_offset=next_offset, total_results_in_page=len(results)
@@ -48,7 +47,6 @@ async def search_by_similarity(
     try:
         mmr_dict = request.mmr.dict() if request.mmr else None
         weights_dict = request.weights.dict() if request.weights else None
-
         results, next_offset = service.search_by_video_id(
             video_id=request.video_id,
             limit=request.limit,
@@ -58,12 +56,12 @@ async def search_by_similarity(
             mmr_params=mmr_dict,
             offset=request.offset,
             weights=weights_dict,
-            # Pass new filters
             genres=request.genres,
             genres_mode=request.genres_mode,
             date_from=request.date_from,
             date_to=request.date_to,
             completion_filter=request.completion_filter,
+            topic_ids=request.topic_ids,
         )
         return SearchResponse(
             results=results, next_offset=next_offset, total_results_in_page=len(results)

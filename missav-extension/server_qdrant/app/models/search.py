@@ -1,5 +1,4 @@
 from typing import List, Literal, Optional
-
 from pydantic import BaseModel
 
 
@@ -32,9 +31,9 @@ class BaseSearchRequest(BaseModel):
     weights: Optional[VectorWeights] = None
     genres: Optional[List[str]] = None
     genres_mode: Literal["any", "all"] = "any"
+    topic_ids: Optional[List[str]] = None
     date_from: Optional[str] = None
     date_to: Optional[str] = None
-    # UPDATED: Added 'no_release_date' to the Literal type
     completion_filter: Literal["all", "complete", "incomplete", "no_release_date"] = (
         "all"
     )

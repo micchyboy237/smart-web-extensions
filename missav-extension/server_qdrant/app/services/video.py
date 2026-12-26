@@ -1,6 +1,5 @@
 import uuid
 from typing import Any, Dict, List, Optional
-
 from app.config import settings
 from app.models.video import VideoIngestItem
 from jet.adapters.llama_cpp.chunking_utils import truncate_texts
@@ -42,20 +41,16 @@ class VideoManagementService:
                         key="code", match=models.MatchAny(any=normalized_codes)
                     )
                 )
-
         if video_ids:
             must_conditions.append(
                 models.FieldCondition(
                     key="video_id", match=models.MatchAny(any=video_ids)
                 )
             )
-
         query_filter = models.Filter(must=must_conditions) if must_conditions else None
-
         all_points = []
         next_offset = offset
         limit_param = limit if limit else 1000
-
         while True:
             results = self.client.scroll(
                 collection_name=self.collection_name,
@@ -68,21 +63,15 @@ class VideoManagementService:
             points, next_offset_id = results
             if not points:
                 break
-
             for point in points:
                 payload = point.payload or {}
-
-                # Check if release_date exists and is truthy
                 has_release_date = bool(payload.get("release_date"))
-
-                # Apply completion_filter logic
                 if completion_filter == "complete" and not has_release_date:
                     continue
                 if completion_filter == "incomplete" and has_release_date:
                     continue
                 if completion_filter == "no_release_date" and has_release_date:
                     continue
-
                 item = {"id": str(point.id)}
                 if fields == "full":
                     item.update(payload)
@@ -92,20 +81,14 @@ class VideoManagementService:
                     item["episode"] = payload.get("episode")
                     item["title"] = payload.get("title")
                     item["video_id"] = payload.get("video_id")
-                    item["complete"] = (
-                        has_release_date  # Simplified complete check for list view
-                    )
-
+                    item["complete"] = has_release_date
                 all_points.append(item)
-
             if not next_offset_id:
                 break
             next_offset = next_offset_id
-
             if limit and len(all_points) >= limit:
                 all_points = all_points[:limit]
                 break
-
         return {"items": all_points, "count": len(all_points)}
 
     def _get_existing_point_by_video_id(
@@ -177,17 +160,14 @@ class VideoManagementService:
         updated = 0
         skipped = 0
         points_to_upsert = []
-
         for item in items:
             title_part = item.title or ""
             genres_part = ", ".join(item.genres) if item.genres else ""
             title_text = f"{title_part} {genres_part}".strip()
             details_text = item.details or ""
-
             if not title_text and not details_text:
                 skipped += 1
                 continue
-
             try:
                 truncated_details = (
                     truncate_texts(
@@ -199,7 +179,6 @@ class VideoManagementService:
                     if details_text
                     else ""
                 )
-
                 title_vec = (
                     jet_embed(
                         [title_text],
@@ -210,7 +189,6 @@ class VideoManagementService:
                     if title_text
                     else [0.0] * settings.EMBED_DIMS
                 )
-
                 details_vec = (
                     jet_embed(
                         [truncated_details],
@@ -221,11 +199,9 @@ class VideoManagementService:
                     if truncated_details
                     else [0.0] * settings.EMBED_DIMS
                 )
-
                 existing_point = None
                 if upsert:
                     existing_point = self._get_existing_point_by_video_id(item.video_id)
-
                 if existing_point:
                     merged_payload = self._merge_payloads(
                         existing_point["payload"], item
@@ -240,35 +216,27 @@ class VideoManagementService:
                     if merged_payload.get("code"):
                         merged_payload["code"] = merged_payload["code"].lower()
                     inserted += 1
-
+                vectors = {
+                    settings.TITLE_DENSE_VECTOR: title_vec,
+                    settings.DETAILS_DENSE_VECTOR: details_vec,
+                }
+                # Qdrant rejects None values, so add sparse vectors only when text exists
+                for name, text in (
+                    (settings.TITLE_SPARSE_VECTOR, title_text),
+                    (settings.DETAILS_SPARSE_VECTOR, details_text),
+                ):
+                    if text:
+                        vectors[name] = models.Document(text=text, model="Qdrant/bm25")
                 points_to_upsert.append(
                     models.PointStruct(
-                        id=point_id,
-                        vector={
-                            settings.TITLE_DENSE_VECTOR: title_vec,
-                            settings.DETAILS_DENSE_VECTOR: details_vec,
-                            settings.TITLE_SPARSE_VECTOR: models.Document(
-                                text=title_text, model="Qdrant/bm25"
-                            )
-                            if title_text
-                            else None,
-                            settings.DETAILS_SPARSE_VECTOR: models.Document(
-                                text=details_text, model="Qdrant/bm25"
-                            )
-                            if details_text
-                            else None,
-                        },
-                        payload=merged_payload,
+                        id=point_id, vector=vectors, payload=merged_payload
                     )
                 )
-
             except Exception as e:
                 print(f"Error processing item {item.video_id}: {e}")
                 skipped += 1
-
         if points_to_upsert:
             self.client.upsert(
                 collection_name=self.collection_name, points=points_to_upsert
             )
-
         return {"inserted": inserted, "updated": updated, "skipped": skipped}

@@ -1,5 +1,4 @@
 from typing import Dict, List, Optional, Tuple
-
 from app.config import settings
 from app.services.embedding import EmbeddingService
 from app.services.filters import FilterBuilder
@@ -60,6 +59,7 @@ class QueryService:
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
         completion_filter: str = "all",
+        topic_ids: Optional[List[str]] = None,
     ) -> Tuple[List[Dict], Optional[int]]:
         """Search videos using text query with split vector support and custom weights."""
         search_filter = FilterBuilder.build(
@@ -70,53 +70,34 @@ class QueryService:
             date_from=date_from,
             date_to=date_to,
             completion_filter=completion_filter,
+            topic_ids=topic_ids,
         )
-
         with_payload = True
         if payload_fields:
             with_payload = models.PayloadSelectorInclude(include=payload_fields)
-
-        # Prepare Query Components
         dense_vector = self.embedding_service.embed_query(query)
         sparse_query = models.Document(text=query, model="Qdrant/bm25")
-
         prefetches = []
         final_query = None
         using_vector = None
-
-        # Default weights if not provided
         default_weights = {
             "title_dense": 0.4,
             "details_dense": 0.2,
             "title_sparse": 0.2,
             "details_sparse": 0.2,
         }
-
-        # Merge provided weights with defaults
         if weights:
             w = {**default_weights, **weights}
         else:
             w = default_weights
-
-        # Calculate base limit for prefetches
-        # We multiply by a factor to ensure enough candidates for fusion/MMR
         base_prefetch_limit = (limit + (offset or 0)) * 2
-
-        # Logic for Split Vectors
         if mode == "dense":
-            # In strict dense mode, we might just use Title Dense,
-            # but let's respect weights for Title vs Details dense if desired.
-            # For simplicity, we'll stick to Title Dense for 'dense' mode unless weights dictate otherwise.
-            # If weights are present, we can fuse Title Dense and Details Dense.
-
             if w.get("title_dense", 0) > 0:
                 prefetches.append(
                     models.Prefetch(
                         query=dense_vector,
                         using=settings.TITLE_DENSE_VECTOR,
-                        limit=int(
-                            base_prefetch_limit * w["title_dense"] * 2
-                        ),  # Scale by weight
+                        limit=int(base_prefetch_limit * w["title_dense"] * 2),
                         filter=search_filter,
                     )
                 )
@@ -129,8 +110,6 @@ class QueryService:
                         filter=search_filter,
                     )
                 )
-
-            # If only one prefetch, use it directly. If multiple, fuse.
             if len(prefetches) == 1:
                 final_query = prefetches[0].query
                 using_vector = prefetches[0].using
@@ -138,7 +117,6 @@ class QueryService:
             else:
                 final_query = models.FusionQuery(fusion=models.Fusion.RRF)
                 using_vector = None
-
         elif mode == "sparse":
             if w.get("title_sparse", 0) > 0:
                 prefetches.append(
@@ -158,7 +136,6 @@ class QueryService:
                         filter=search_filter,
                     )
                 )
-
             if len(prefetches) == 1:
                 final_query = prefetches[0].query
                 using_vector = prefetches[0].using
@@ -166,9 +143,7 @@ class QueryService:
             else:
                 final_query = models.FusionQuery(fusion=models.Fusion.RRF)
                 using_vector = None
-
         elif mode == "hybrid":
-            # Add all 4 vectors with weighted limits
             if w.get("title_dense", 0) > 0:
                 prefetches.append(
                     models.Prefetch(
@@ -205,27 +180,30 @@ class QueryService:
                         filter=search_filter,
                     )
                 )
-
             final_query = models.FusionQuery(fusion=models.Fusion.RRF)
             using_vector = None
-
-        # Handle MMR (Maximal Marginal Relevance)
         if mmr_params and mmr_params.get("enabled"):
             diversity = mmr_params.get("diversity", 0.5)
             candidates_limit = mmr_params.get("candidates_limit", 100)
-
-            # MMR requires a single dense vector space. We use Title Dense.
             mmr_query = models.NearestQuery(
                 nearest=dense_vector,
                 mmr=models.Mmr(diversity=diversity, candidates_limit=candidates_limit),
             )
-
             final_query = mmr_query
             using_vector = settings.TITLE_DENSE_VECTOR
-            prefetches = []  # Clear prefetches for direct MMR query
-
+            prefetches = []
+        if isinstance(final_query, models.FusionQuery):
+            # Apply the request weights to the ranking itself
+            vector_weights = {
+                settings.TITLE_DENSE_VECTOR: w["title_dense"],
+                settings.DETAILS_DENSE_VECTOR: w["details_dense"],
+                settings.TITLE_SPARSE_VECTOR: w["title_sparse"],
+                settings.DETAILS_SPARSE_VECTOR: w["details_sparse"],
+            }
+            rrf_weights = [vector_weights[p.using] for p in prefetches]
+            console.log(f"Weighted RRF weights={rrf_weights} topic_ids={topic_ids}")
+            final_query = models.RrfQuery(rrf=models.Rrf(weights=rrf_weights))
         search_limit = limit + 1
-
         results = self.client.query_points(
             collection_name=self.collection_name,
             prefetch=prefetches if prefetches else None,
@@ -248,18 +226,18 @@ class QueryService:
         payload_fields: Optional[List[str]] = None,
         mmr_params: Optional[Dict] = None,
         offset: Optional[int] = None,
-        weights: Optional[Dict] = None,  # Unused for similarity search currently
+        weights: Optional[Dict] = None,
         genres: Optional[List[str]] = None,
         genres_mode: str = "any",
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
         completion_filter: str = "all",
+        topic_ids: Optional[List[str]] = None,
     ) -> Tuple[List[Dict], Optional[int]]:
         """Search for similar items using a video_id."""
         point_id = self._get_point_id_by_video_id(video_id)
         if not point_id:
             raise ValueError(f"Video ID '{video_id}' not found in collection")
-
         search_filter = FilterBuilder.build(
             include_codes=include_codes,
             exclude_codes=exclude_codes,
@@ -268,12 +246,11 @@ class QueryService:
             date_from=date_from,
             date_to=date_to,
             completion_filter=completion_filter,
+            topic_ids=topic_ids,
         )
-
         with_payload = True
         if payload_fields:
             with_payload = models.PayloadSelectorInclude(include=payload_fields)
-
         if mmr_params and mmr_params.get("enabled"):
             diversity = mmr_params.get("diversity", 0.5)
             candidates_limit = mmr_params.get("candidates_limit", 100)
@@ -283,8 +260,6 @@ class QueryService:
             )
         else:
             final_query = models.NearestQuery(nearest=point_id)
-
-        # Use Title Dense for similarity search
         search_limit = limit + 1
         results = self.client.query_points(
             collection_name=self.collection_name,
@@ -296,7 +271,6 @@ class QueryService:
             with_payload=with_payload,
             with_vectors=False,
         )
-
         return self._process_results(results, limit, offset)
 
     def _process_results(
@@ -306,17 +280,14 @@ class QueryService:
         processed_results = []
         next_offset = None
         points = results.points
-
         if len(points) > limit:
             next_offset = (offset or 0) + limit
             points = points[:limit]
-
         for point in points:
             payload = point.payload.copy() if point.payload else {}
             payload["score"] = point.score
             payload["id"] = str(point.id)
             processed_results.append(payload)
-
         return processed_results, next_offset
 
     def get_facets(
