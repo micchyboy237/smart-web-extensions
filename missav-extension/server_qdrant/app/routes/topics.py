@@ -3,7 +3,7 @@ from typing import List
 from app.db import get_qdrant_client
 from app.models.topics import Topic, TopicSearchRequest, TopicVideosRequest
 from app.services.topic_search import TopicSearchService
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from qdrant_client import QdrantClient
 
 router = APIRouter(prefix="/topics", tags=["Topics"])
@@ -53,3 +53,19 @@ def get_topic_videos(
         "limit": request.limit,
         "offset": request.offset,
     }
+
+
+@router.get("/{topic_id}/words", response_model=dict)
+def get_topic_words(
+    topic_id: str,
+    top_n: int = Query(50, description="Number of top words to return"),
+    client: QdrantClient = Depends(get_qdrant_client),
+):
+    """Get full word distribution for a topic for advanced visualizations."""
+    service = TopicSearchService(client)
+    try:
+        return service.get_topic_words(topic_id, top_n)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

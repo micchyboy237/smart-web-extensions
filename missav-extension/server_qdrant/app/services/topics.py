@@ -1,3 +1,4 @@
+# Jet_Apps/web-extensions/smart-web-extensions/missav-extension/server_qdrant/app/services/topics.py
 """Per-code topic extraction with Turftopic KeyNMF."""
 
 import json
@@ -8,9 +9,10 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
+import umap
 from app.config import settings
 from app.models.topics import TOPIC_PAYLOAD_FIELDS
 from qdrant_client import QdrantClient
@@ -20,9 +22,7 @@ from turftopic import KeyNMF, load_model
 from turftopic.encoders.base import ExternalEncoder
 
 logger = logging.getLogger(__name__)
-
-
-META_FILE = "topic_meta.json"  # settings of the fit, saved next to the model
+META_FILE = "topic_meta.json"
 
 
 @dataclass
@@ -36,8 +36,8 @@ class CodeDocs:
 
 @dataclass
 class Assignment:
-    shares: dict  # topic_id -> share of this video (0 to 1)
-    weights: dict  # topic_id -> raw strength (comparable within one model only)
+    shares: dict
+    weights: dict
 
 
 class TopicExtractor:
@@ -47,7 +47,6 @@ class TopicExtractor:
         self.videos = settings.COLLECTION_NAME
         self.topics = settings.TOPICS_COLLECTION
 
-    # ---------- setup ----------
     def ensure_schema(self) -> None:
         if not self.client.collection_exists(self.topics):
             logger.info("Creating collection %s", self.topics)
@@ -69,7 +68,6 @@ class TopicExtractor:
                 collection, field, models.PayloadSchemaType.KEYWORD
             )
 
-    # ---------- load ----------
     @staticmethod
     def _code_filter(code: str, *extra: models.Condition) -> models.Filter:
         match = models.FieldCondition(key="code", match=models.MatchValue(value=code))
@@ -78,13 +76,11 @@ class TopicExtractor:
     @staticmethod
     def _doc_input(payload: dict, vectors: dict, use_details: bool) -> tuple:
         """Returns (text, vector, used_details). The text and vector must match."""
-        # Title + genres is the same text that ingest used to build title_vector
         genres = ", ".join(payload.get("genres") or [])
         text = f"{payload.get('title') or ''} {genres}".strip()
         vector = vectors.get(settings.TITLE_DENSE_VECTOR)
         details = payload.get("details")
         extra = vectors.get(settings.DETAILS_DENSE_VECTOR)
-        # Missing details are stored as an all-zero vector, so check with any()
         if not (use_details and details and vector and extra):
             return text, vector, False
         if not (any(vector) and any(extra)):
@@ -141,9 +137,7 @@ class TopicExtractor:
             ids, video_ids, titles, texts, np.asarray(vectors, dtype=np.float32)
         )
 
-    # ---------- fit ----------
     def build_model(self, code: str, n_docs: int, n_topics: Optional[int]) -> KeyNMF:
-        # Turftopic's default min_df=10 would empty the vocabulary of small codes
         vectorizer = CountVectorizer(
             min_df=max(2, min(10, n_docs // 200)),
             max_df=0.5,
@@ -159,8 +153,54 @@ class TopicExtractor:
 
     def is_done(self, code: str) -> bool:
         """True if a full extract of this code finished successfully."""
-        # META_FILE is written last, so a half-finished run does not count
         return (self.model_path(code.lower()) / META_FILE).is_file()
+
+    @staticmethod
+    def calculate_topic_positions(components: np.ndarray) -> List[Dict[str, float]]:
+        """Calculate 2D UMAP positions for topics based on their word components."""
+        n_topics = components.shape[0]
+        if n_topics < 3:
+            return [{"x": float(i), "y": 0.0} for i in range(n_topics)]
+
+        reducer = umap.UMAP(n_components=2, metric="cosine", random_state=42)
+        positions = reducer.fit_transform(components)
+        return [{"x": float(pos[0]), "y": float(pos[1])} for pos in positions]
+
+    def get_topic_word_distribution(
+        self, code: str, topic_idx: int, top_n: int = 50
+    ) -> Dict[str, Any]:
+        """Load model and return full word distribution for a specific topic."""
+        path = self.model_path(code.lower())
+        if not path.is_dir():
+            raise ValueError(f"No saved model found for code {code}")
+
+        model = load_model(path)
+        vocab = model.get_vocab()
+        components = model.components_
+
+        if topic_idx >= components.shape[0]:
+            raise ValueError(f"Topic index {topic_idx} out of range")
+
+        # Calculate relevance scores (simplified version of TopicWizard's logic)
+        # Using raw component weights as importance for now
+        topic_weights = components[topic_idx]
+        top_indices = np.argsort(-topic_weights)[:top_n]
+
+        words = []
+        for idx in top_indices:
+            words.append(
+                {
+                    "word": vocab[idx],
+                    "importance": float(topic_weights[idx]),
+                    "overall_importance": float(components[:, idx].sum()),
+                }
+            )
+
+        return {
+            "topic_id": f"{code}:{topic_idx}",
+            "words": words,
+            "vocab_size": len(vocab),
+        }
 
     def extract(
         self,
@@ -194,8 +234,17 @@ class TopicExtractor:
             ),
             "use_details": use_details,
         }
-        for topic in topics:
+
+        # Calculate UMAP positions for all topics in this code
+        positions = self.calculate_topic_positions(model.components_)
+
+        for i, topic in enumerate(topics):
             topic.update(run)
+            # Add 2D position to the topic payload
+            if i < len(positions):
+                topic["umap_x"] = positions[i]["x"]
+                topic["umap_y"] = positions[i]["y"]
+
             words = [
                 f"{k['term']}({k['score']}, n={k['doc_count']})"
                 for k in topic["keywords"]
@@ -209,7 +258,6 @@ class TopicExtractor:
         if dry_run:
             logger.info("[%s] dry run: nothing written", code)
             return len(topics)
-        # Remove labels of the previous run, also from videos not loaded this time
         self._clear_videos(code)
         self._write_videos(docs.ids, assigned)
         self._write_catalog(code, topics)
@@ -228,18 +276,15 @@ class TopicExtractor:
             logger.warning("[%s] no saved model, run a full extract first", code)
             return 0
         meta = path / META_FILE
-        # New videos must be prepared the same way as at fit time.
-        # Models saved without this file were fitted on titles only.
         use_details = meta.is_file() and json.loads(
             meta.read_text(encoding="utf-8")
         ).get("use_details", False)
         logger.info("[%s] assigning with use_details=%s", code, use_details)
         docs = self.load_docs(code, use_details, only_unassigned=True)
         if docs.ids:
-            model = load_model(path)  # pickle: only load files you created
+            model = load_model(path)
             doc_topic = model.transform(docs.texts, embeddings=docs.vectors)
             self._write_videos(docs.ids, self.assign(code, doc_topic))
-        # Recount even with nothing new: ingest may have cleared some labels
         self.refresh_sizes(code)
         return len(docs.ids)
 
@@ -275,10 +320,8 @@ class TopicExtractor:
             if offset is None:
                 break
 
-    # ---------- shape results ----------
     @staticmethod
     def model_path(code: str) -> Path:
-        # "code_" prefix avoids Windows reserved names such as CON or AUX
         return (
             Path(settings.TOPIC_MODEL_DIR) / f"code_{re.sub(r'[^a-z0-9_-]', '_', code)}"
         )
@@ -313,7 +356,6 @@ class TopicExtractor:
         n_representatives: int = 5,
     ) -> List[dict]:
         vocab = model.get_vocab()
-        # Which videos literally contain each term
         present = (model.vectorizer.transform(docs.texts) > 0).tocsc()
         columns = model.vectorizer.vocabulary_
         topics = []
@@ -351,7 +393,6 @@ class TopicExtractor:
             )
         return topics
 
-    # ---------- save ----------
     def _clear_videos(self, code: str) -> None:
         self.client.delete_payload(
             self.videos,
@@ -404,7 +445,6 @@ class TopicExtractor:
                     for topic, text, vector in zip(topics, texts, vectors)
                 ],
             )
-        # Remove topics of this code left over from an older run
         self.client.delete(
             self.topics,
             points_selector=models.Filter(

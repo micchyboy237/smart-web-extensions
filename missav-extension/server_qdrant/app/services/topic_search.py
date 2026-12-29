@@ -2,10 +2,12 @@
 
 import logging
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import settings
 from app.services.embedding import EmbeddingService
+from app.services.topic_encoder import LlamaCppEncoder
+from app.services.topics import TopicExtractor
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
 
@@ -17,6 +19,7 @@ class TopicSearchService:
         self.client = client
         self.collection_name = settings.TOPICS_COLLECTION
         self.videos_collection = settings.COLLECTION_NAME
+        self.extractor = TopicExtractor(client, LlamaCppEncoder())
 
     @staticmethod
     def _code_filter(codes: Optional[List[str]]) -> Optional[models.Filter]:
@@ -49,17 +52,13 @@ class TopicSearchService:
     ) -> List[dict]:
         """Hybrid search with filters, weighted RRF, and optional MMR."""
         code_filter = self._code_filter(codes)
-
-        # Build additional filters
         must_conditions = []
         if code_filter and code_filter.must:
             must_conditions.extend(code_filter.must)
-
         if min_size is not None:
             must_conditions.append(
                 models.FieldCondition(key="size", range=models.Range(gte=min_size))
             )
-
         if date_from:
             try:
                 dt_from = datetime.fromisoformat(date_from.replace("Z", "+00:00"))
@@ -70,7 +69,6 @@ class TopicSearchService:
                 )
             except ValueError:
                 pass
-
         if date_to:
             try:
                 dt_to = datetime.fromisoformat(date_to.replace("Z", "+00:00"))
@@ -81,17 +79,12 @@ class TopicSearchService:
                 )
             except ValueError:
                 pass
-
         search_filter = models.Filter(must=must_conditions) if must_conditions else None
-
         dense = EmbeddingService().embed_query(query)
         sparse = models.Document(text=query, model="Qdrant/bm25")
-
-        # Determine candidate limit for MMR or standard retrieval
         base_limit = limit * 4
         if mmr_params and mmr_params.get("enabled"):
             base_limit = mmr_params.get("candidates_limit", 100)
-
         prefetches = [
             models.Prefetch(
                 query=dense, using="label_dense", filter=search_filter, limit=base_limit
@@ -103,26 +96,20 @@ class TopicSearchService:
                 limit=base_limit,
             ),
         ]
-
         final_query = None
         using_vector = None
-
-        # Handle MMR
         if mmr_params and mmr_params.get("enabled"):
             diversity = mmr_params.get("diversity", 0.5)
-            # For MMR, we typically use one vector space. We'll use dense for semantic diversity.
             final_query = models.NearestQuery(
                 nearest=dense,
                 mmr=models.Mmr(diversity=diversity, candidates_limit=base_limit),
             )
             using_vector = "label_dense"
-            prefetches = []  # MMR doesn't use prefetch fusion in the same way
+            prefetches = []
         else:
-            # Weighted RRF
             final_query = models.RrfQuery(
                 rrf=models.Rrf(weights=[weight_dense, weight_sparse])
             )
-
         result = self.client.query_points(
             self.collection_name,
             prefetch=prefetches if prefetches else None,
@@ -150,7 +137,6 @@ class TopicSearchService:
                 key="topic_ids", match=models.MatchValue(value=topic_id)
             )
         ]
-
         if completion_filter == "complete":
             must_conditions.append(
                 models.IsEmptyCondition(
@@ -163,9 +149,7 @@ class TopicSearchService:
                     is_empty=models.PayloadField(key="release_date")
                 )
             )
-
         search_filter = models.Filter(must=must_conditions)
-
         points, next_offset = self.client.scroll(
             self.videos_collection,
             scroll_filter=search_filter,
@@ -174,23 +158,30 @@ class TopicSearchService:
             with_payload=True,
             with_vectors=False,
         )
-
         results = []
         for point in points:
             payload = point.payload or {}
             topic_scores = payload.get("topic_scores", {})
             score = topic_scores.get(topic_id, 0.0)
-
             result_item = {"id": str(point.id), "score": score, **payload}
             results.append(result_item)
-
         if sort_by == "topic_score":
             results.sort(key=lambda x: x.get("score", 0), reverse=True)
         elif sort_by == "release_date":
             results.sort(key=lambda x: x.get("release_date", ""), reverse=True)
-
         count_result = self.client.count(
             self.videos_collection, count_filter=search_filter, exact=False
         )
-
         return results, count_result.count
+
+    def get_topic_words(self, topic_id: str, top_n: int = 50) -> Dict[str, Any]:
+        """Get full word distribution for a topic from the saved model."""
+        try:
+            code, idx_str = topic_id.split(":")
+            topic_idx = int(idx_str)
+        except ValueError:
+            raise ValueError(
+                f"Invalid topic_id format: {topic_id}. Expected 'code:index'"
+            )
+
+        return self.extractor.get_topic_word_distribution(code, topic_idx, top_n)
