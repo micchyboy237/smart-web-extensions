@@ -1,4 +1,4 @@
-from app.routes import facets, search, topics, video
+from app.routes import codes, facets, search, topics, video
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -18,6 +18,7 @@ def create_app() -> FastAPI:
     app.include_router(facets.router)
     app.include_router(video.router)
     app.include_router(topics.router)
+    app.include_router(codes.router)
 
     @app.get("/")
     def read_root():
