@@ -4,6 +4,7 @@
 :root {
   color-scheme: dark;
 }
+
 .field {
   border: 1px solid rgb(255 255 255 / 0.1);
   border-radius: 0.5rem;
@@ -11,6 +12,7 @@
   color: #e2e8f0;
   padding: 0.4rem 0.6rem;
 }
+
 .chip {
   border-radius: 0.375rem;
   background: #1d2430;
@@ -18,11 +20,14 @@
   font-size: 0.7rem;
   color: #94a3b8;
 }
+
+/* Updated Grid to match Videos (300px min, 1.25rem gap) */
 .grid-cards {
   display: grid;
-  gap: 1rem;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 1.25rem; /* Matches gap-5 in videos */
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
 }
+
 :focus-visible {
   outline: 2px solid #5a9cff;
   outline-offset: 2px;

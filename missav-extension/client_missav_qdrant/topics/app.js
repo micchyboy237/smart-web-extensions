@@ -1,6 +1,7 @@
 const API = "http://localhost:8000";
 const PAGE = 24;
 const log = (tag, ...a) => console.log(`[topics:${tag}]`, ...a);
+
 async function api(path, body) {
   const t = performance.now();
   const res = await fetch(
@@ -21,6 +22,7 @@ async function api(path, body) {
   if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
   return res.json();
 }
+
 const DEFAULT_VF = () => ({
   query: "",
   sort: "topic_score",
@@ -29,9 +31,39 @@ const DEFAULT_VF = () => ({
   to: "",
   genres: [],
 });
+
+// Preview Logic Helpers (Mirrored from videos/app.js)
+const playing = new Map(); // key -> <video> currently loaded
+const visible = new Set(); // keys of fully visible cards
+let viewportObserver = null;
+let settleTimer = null;
+
+function startVideo(key, el) {
+  if (!el.getAttribute("src")) {
+    if (!el.dataset.src) return;
+    el.src = el.dataset.src;
+  }
+  el.muted = true; // required for autoplay
+  playing.set(key, el);
+  if (el.paused) el.play()?.catch(() => {});
+}
+
+function releaseVideo(key, el) {
+  el.pause();
+  el.removeAttribute("src");
+  el.load(); // aborts the download and frees the buffer
+  playing.delete(key);
+}
+
+function resetVisibility() {
+  clearTimeout(settleTimer);
+  visible.clear();
+}
+
 function app() {
   let listGen = 0,
     videoGen = 0; // drop stale responses
+
   return {
     all: [],
     results: null,
@@ -52,11 +84,27 @@ function app() {
     videoLoading: false,
     hover: null,
     vf: DEFAULT_VF(),
+
+    // Play Visible State
+    autoplayAll: false,
+    autoPreviews: [],
+    pageHidden: document.hidden,
+
     async boot() {
       addEventListener("popstate", () => this.fromURL());
       addEventListener("keydown", (e) => e.key === "Escape" && this.close());
+
+      // Visibility Change Listener
+      document.addEventListener("visibilitychange", () => {
+        this.pageHidden = document.hidden;
+      });
+
       const p = new URLSearchParams(location.search);
       const hasQuery = !!p.get("q");
+
+      // Hydrate autoplay state from URL if present
+      const pv = p.get("pv");
+      this.autoplayAll = pv === "true";
 
       if (hasQuery) {
         await this.fromURL();
@@ -65,6 +113,7 @@ function app() {
         await this.fromURL();
       }
     },
+
     async guard(fn) {
       this.error = "";
       try {
@@ -74,6 +123,7 @@ function app() {
         this.error = e.message;
       }
     },
+
     // The server's scroll offset is a point ID, so load once and page here.
     async loadAll() {
       this.loading = true;
@@ -82,25 +132,35 @@ function app() {
       });
       this.loading = false;
     },
+
     async fromURL() {
       const p = new URLSearchParams(location.search);
       this.query = p.get("q") || "";
       this.code = this.codeText = p.get("code") || "";
+
+      // Hydrate autoplay
+      const pv = p.get("pv");
+      this.autoplayAll = pv === "true";
+
       await this.search(false);
       const t = this.all.find((x) => x.topic_id === p.get("topic"));
       t ? await this.open(t, false) : (this.topic = null);
     },
+
     syncURL(push) {
       const p = new URLSearchParams();
       if (this.query) p.set("q", this.query);
       if (this.code) p.set("code", this.code);
       if (this.topic) p.set("topic", this.topic.topic_id);
+      if (this.autoplayAll) p.set("pv", "true");
+
       history[push ? "pushState" : "replaceState"](
         null,
         "",
         `${location.pathname}?${p}`,
       );
     },
+
     async search(push = true) {
       const gen = ++listGen;
       const query = this.query.trim();
@@ -129,6 +189,7 @@ function app() {
       });
       if (gen === listGen) this.loading = false;
     },
+
     get codes() {
       const m = {};
       this.all.forEach((t) => (m[t.code] = (m[t.code] || 0) + 1));
@@ -136,10 +197,12 @@ function app() {
         .sort()
         .map((code) => ({ code, count: m[code] }));
     },
+
     setCode(value) {
       this.code = this.codeText = value.trim().toLowerCase();
       this.search();
     },
+
     get list() {
       const rows = (this.results ?? this.all).filter(
         (t) => (!this.code || t.code === this.code) && t.size >= this.minSize,
@@ -152,12 +215,17 @@ function app() {
       };
       return [...rows].sort(by[this.sort]);
     },
+
     async open(topic, push = true) {
       this.topic = topic;
       this.words = [];
       this.vf = DEFAULT_VF();
       document.body.style.overflow = "hidden";
       if (push) this.syncURL(true);
+
+      // Reset previews when opening a new topic
+      this.clearPreviews();
+
       this.loadVideos(true);
       try {
         const res = await api(
@@ -168,13 +236,16 @@ function app() {
         log("words", "no saved model, using keywords", e.message);
       }
     },
+
     close() {
       if (!this.topic) return;
       videoGen++;
+      this.clearPreviews();
       this.topic = this.hover = null;
       document.body.style.overflow = "";
       this.syncURL(true);
     },
+
     get bars() {
       const rows = this.words.length
         ? this.words.map((w) => ({ term: w.word, value: w.importance }))
@@ -185,11 +256,13 @@ function app() {
       const max = Math.max(...rows.map((r) => r.value), 0) || 1;
       return rows.map((r) => ({ ...r, pct: (r.value / max) * 100 }));
     },
+
     async loadVideos(reset) {
       const gen = ++videoGen;
       if (reset) {
         this.videos = [];
         this.total = 0;
+        this.clearPreviews();
       }
       this.videoLoading = true;
       const f = this.vf;
@@ -209,13 +282,111 @@ function app() {
         if (gen !== videoGen) return;
         this.videos.push(...res.items);
         this.total = res.total;
+
+        // Observe new cards after data load
+        this.$nextTick(() => this.observeCards());
       });
       if (gen === videoGen) this.videoLoading = false;
     },
+
     toggleGenre(g) {
       const i = this.vf.genres.indexOf(g);
       i < 0 ? this.vf.genres.push(g) : this.vf.genres.splice(i, 1);
       this.loadVideos(true);
+    },
+
+    // --- Preview / Autoplay Logic ---
+
+    _previewKeyOf(item) {
+      return item?.id ? `topic-${this.topic?.topic_id}-${item.id}` : null;
+    },
+
+    _activeKeys() {
+      // If modal is closed or page hidden, no previews active
+      if (!this.topic || this.pageHidden) return new Set();
+
+      if (this.autoplayAll) {
+        return new Set(this.autoPreviews);
+      }
+
+      // If not autoplaying all, only the hovered item plays (handled via hover state in HTML)
+      // But for consistency with the "Play Visible" switch logic, we return empty
+      // because hover is handled separately by mouseenter/leave in the template.
+      return new Set();
+    },
+
+    syncPreviews() {
+      const wanted = this._activeKeys();
+      this.$nextTick(() => {
+        // Release videos that are no longer wanted
+        for (const [key, el] of playing) {
+          if (!wanted.has(key) || !el.isConnected) releaseVideo(key, el);
+        }
+        // Start videos that are wanted
+        for (const key of wanted) {
+          const el = document.getElementById(`preview-${key}`);
+          if (el) startVideo(key, el);
+        }
+      });
+    },
+
+    toggleAutoplayAll() {
+      this.autoplayAll = !this.autoplayAll;
+      this.syncURL(true); // Save state to URL
+      this.autoPreviews = [];
+      this.observeCards();
+    },
+
+    observeCards() {
+      viewportObserver?.disconnect();
+      viewportObserver = null;
+      resetVisibility();
+
+      if (!this.autoplayAll || !this.topic) return;
+
+      // In the modal, we don't need to subtract header height usually,
+      // but good practice to be safe.
+      const headerHeight = 0;
+
+      viewportObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const key = entry.target.dataset.previewKey;
+            // 0.99 tolerates sub-pixel rounding
+            if (entry.isIntersecting && entry.intersectionRatio >= 0.99) {
+              visible.add(key);
+            } else {
+              visible.delete(key);
+            }
+          }
+          // Wait for scrolling to settle so passing cards aren't downloaded
+          clearTimeout(settleTimer);
+          settleTimer = setTimeout(() => {
+            this.autoPreviews = [...visible];
+          }, 150);
+        },
+        { rootMargin: `-${headerHeight}px 0px 0px 0px`, threshold: [0, 0.99] },
+      );
+
+      this.$nextTick(() => {
+        document
+          .querySelectorAll("article[data-preview-key]")
+          .forEach((card) => viewportObserver.observe(card));
+      });
+    },
+
+    clearPreviews() {
+      resetVisibility();
+      this.autoPreviews = [];
+      // Release all currently playing videos
+      for (const [key, el] of playing) {
+        releaseVideo(key, el);
+      }
+    },
+
+    previewError(key) {
+      visible.delete(key);
+      this.autoPreviews = this.autoPreviews.filter((k) => k !== key);
     },
   };
 }
