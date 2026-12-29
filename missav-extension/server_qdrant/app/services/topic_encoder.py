@@ -27,6 +27,6 @@ class LlamaCppEncoder(ExternalEncoder):
             model=self.model,
             return_format="numpy",
             show_progress=True,
-            use_cache=True,
+            use_cache=False,
             batch_size=self.batch_size,
         )
