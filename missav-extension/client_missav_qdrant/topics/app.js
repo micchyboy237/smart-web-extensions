@@ -63,7 +63,6 @@ function resetVisibility() {
 function app() {
   let listGen = 0,
     videoGen = 0; // drop stale responses
-
   return {
     all: [],
     results: null,
@@ -84,34 +83,28 @@ function app() {
     videoLoading: false,
     hover: null,
     vf: DEFAULT_VF(),
-
     // Play Visible State
     autoplayAll: false,
     autoPreviews: [],
     pageHidden: document.hidden,
 
     async boot() {
+      // Turn <i data-lucide> into SVG each time video cards are rendered
+      this.$watch("videos", () =>
+        this.$nextTick(() => window.lucide?.createIcons()),
+      );
       addEventListener("popstate", () => this.fromURL());
       addEventListener("keydown", (e) => e.key === "Escape" && this.close());
-
       // Visibility Change Listener
       document.addEventListener("visibilitychange", () => {
         this.pageHidden = document.hidden;
       });
-
       const p = new URLSearchParams(location.search);
       const hasQuery = !!p.get("q");
-
       // Hydrate autoplay state from URL if present
-      const pv = p.get("pv");
-      this.autoplayAll = pv === "true";
-
-      if (hasQuery) {
-        await this.fromURL();
-      } else {
-        await this.loadAll();
-        await this.fromURL();
-      }
+      this.autoplayAll = p.get("pv") === "true";
+      if (!hasQuery) await this.loadAll();
+      await this.fromURL();
     },
 
     async guard(fn) {
@@ -137,11 +130,8 @@ function app() {
       const p = new URLSearchParams(location.search);
       this.query = p.get("q") || "";
       this.code = this.codeText = p.get("code") || "";
-
       // Hydrate autoplay
-      const pv = p.get("pv");
-      this.autoplayAll = pv === "true";
-
+      this.autoplayAll = p.get("pv") === "true";
       await this.search(false);
       const t = this.all.find((x) => x.topic_id === p.get("topic"));
       t ? await this.open(t, false) : (this.topic = null);
@@ -153,7 +143,6 @@ function app() {
       if (this.code) p.set("code", this.code);
       if (this.topic) p.set("topic", this.topic.topic_id);
       if (this.autoplayAll) p.set("pv", "true");
-
       history[push ? "pushState" : "replaceState"](
         null,
         "",
@@ -219,13 +208,12 @@ function app() {
     async open(topic, push = true) {
       this.topic = topic;
       this.words = [];
+      this.hover = null;
       this.vf = DEFAULT_VF();
       document.body.style.overflow = "hidden";
       if (push) this.syncURL(true);
-
       // Reset previews when opening a new topic
       this.clearPreviews();
-
       this.loadVideos(true);
       try {
         const res = await api(
@@ -282,7 +270,6 @@ function app() {
         if (gen !== videoGen) return;
         this.videos.push(...res.items);
         this.total = res.total;
-
         // Observe new cards after data load
         this.$nextTick(() => this.observeCards());
       });
@@ -296,23 +283,19 @@ function app() {
     },
 
     // --- Preview / Autoplay Logic ---
-
-    _previewKeyOf(item) {
-      return item?.id ? `topic-${this.topic?.topic_id}-${item.id}` : null;
-    },
-
     _activeKeys() {
       // If modal is closed or page hidden, no previews active
       if (!this.topic || this.pageHidden) return new Set();
+      const keys = new Set(this.autoplayAll ? this.autoPreviews : []);
+      if (this.hover) keys.add(`topic-${this.topic.topic_id}-${this.hover}`);
+      return keys;
+    },
 
-      if (this.autoplayAll) {
-        return new Set(this.autoPreviews);
-      }
-
-      // If not autoplaying all, only the hovered item plays (handled via hover state in HTML)
-      // But for consistency with the "Play Visible" switch logic, we return empty
-      // because hover is handled separately by mouseenter/leave in the template.
-      return new Set();
+    isPreviewActive(v) {
+      return (
+        !!v.preview &&
+        this._activeKeys().has(`topic-${this.topic?.topic_id}-${v.id}`)
+      );
     },
 
     syncPreviews() {
@@ -341,13 +324,9 @@ function app() {
       viewportObserver?.disconnect();
       viewportObserver = null;
       resetVisibility();
-
       if (!this.autoplayAll || !this.topic) return;
-
-      // In the modal, we don't need to subtract header height usually,
-      // but good practice to be safe.
-      const headerHeight = 0;
-
+      // Cards behind the sticky filter form don't count as visible
+      const headerHeight = this.$refs.filters?.offsetHeight ?? 0;
       viewportObserver = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
@@ -367,11 +346,10 @@ function app() {
         },
         { rootMargin: `-${headerHeight}px 0px 0px 0px`, threshold: [0, 0.99] },
       );
-
       this.$nextTick(() => {
         document
           .querySelectorAll("article[data-preview-key]")
-          .forEach((card) => viewportObserver.observe(card));
+          .forEach((card) => viewportObserver?.observe(card));
       });
     },
 
@@ -387,6 +365,9 @@ function app() {
     previewError(key) {
       visible.delete(key);
       this.autoPreviews = this.autoPreviews.filter((k) => k !== key);
+      // Show the thumbnail again if the hovered preview failed
+      if (key === `topic-${this.topic?.topic_id}-${this.hover}`)
+        this.hover = null;
     },
   };
 }

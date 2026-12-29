@@ -32,7 +32,7 @@
     <script src="app.js"></script>
     <script
       defer
-      src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"
+      src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js"
     ></script>
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
@@ -65,6 +65,7 @@
         </button>
       </form>
     </header>
+
     <main class="relative z-10 mx-auto max-w-[1600px] px-4 py-5">
       <div
         class="mb-4 flex flex-wrap items-center gap-3 text-xs text-slate-400"
@@ -130,8 +131,6 @@
       >
         No topics found. Clear the search or filters.
       </p>
-
-      <!-- Updated Grid Class to match videos (300px min) -->
       <div class="grid-cards">
         <template x-for="t in list.slice(0, shown)" :key="t.topic_id">
           <button
@@ -169,6 +168,7 @@
       </button>
     </main>
 
+    <!-- Selected topic modal -->
     <div
       x-show="topic"
       class="fixed inset-0 z-40 flex justify-end bg-black/70"
@@ -185,7 +185,6 @@
           </div>
           <button @click="close()" class="field">Close</button>
         </div>
-
         <div class="my-4 space-y-1">
           <template x-for="b in bars" :key="b.term">
             <div class="flex items-center gap-2 text-xs">
@@ -202,7 +201,6 @@
             </div>
           </template>
         </div>
-
         <h3 class="text-sm font-semibold">Best examples</h3>
         <div class="mb-4 mt-1 flex flex-wrap gap-1">
           <template x-for="r in topic?.representatives ?? []" :key="r.video_id">
@@ -216,8 +214,10 @@
           </template>
         </div>
 
+        <!-- Sticky filter form (-top-5 offsets the section's p-5) -->
         <form
-          class="mb-3 flex flex-wrap gap-2 text-xs"
+          x-ref="filters"
+          class="sticky -top-5 z-20 -mx-5 mb-3 flex flex-wrap gap-2 border-b border-white/5 bg-ink-900/95 px-5 py-3 text-xs backdrop-blur-xl"
           @submit.prevent="loadVideos(true)"
         >
           <input
@@ -273,8 +273,6 @@
         <!-- Controls Bar for Video Grid -->
         <div class="mb-4 flex items-center justify-between">
           <h3 class="text-sm font-semibold">Videos</h3>
-
-          <!-- Play Visible Switch -->
           <button
             type="button"
             role="switch"
@@ -296,10 +294,8 @@
           </button>
         </div>
 
-        <!-- Updated Grid Class to match videos (300px min) -->
         <div class="grid-cards">
           <template x-for="v in videos" :key="v.id">
-            <!-- Full Card Structure Matching Videos -->
             <article
               class="group relative flex flex-col overflow-hidden rounded-2xl border border-white/5 bg-ink-900 transition-all duration-300 hover:-translate-y-1 hover:border-accent-500/30 hover:shadow-glow"
               :data-preview-key="v.id ? `topic-${topic?.topic_id}-${v.id}` : null"
@@ -310,30 +306,26 @@
                 @mouseenter="hover = v.id"
                 @mouseleave="hover = null"
               >
-                <!-- Video Preview -->
                 <video
                   :data-src="v.preview"
                   :id="`preview-topic-${topic?.topic_id}-${v.id}`"
                   class="preview absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-105"
-                  :class="{ 'hidden': !autoplayAll && hover !== v.id }"
+                  :class="{ hidden: !isPreviewActive(v) }"
                   loop
                   muted
                   playsinline
                   preload="none"
                   @error="previewError(`topic-${topic?.topic_id}-${v.id}`)"
                 ></video>
-
-                <!-- Static Image -->
                 <img
                   :src="v.thumbnail"
                   :alt="v.title"
                   loading="lazy"
                   decoding="async"
                   class="absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-105"
-                  :class="{ 'hidden': autoplayAll || hover === v.id }"
+                  :class="{ hidden: isPreviewActive(v) }"
                   @error="$el.style.opacity = .2"
                 />
-
                 <!-- Badges -->
                 <div class="absolute left-2 top-2 flex gap-2">
                   <div
@@ -342,7 +334,6 @@
                     x-text="v.release_date?.slice(0,4)"
                   ></div>
                 </div>
-
                 <!-- Floating Action Toolbar (Right Side) -->
                 <div
                   class="pointer-events-auto absolute right-2 top-2 flex flex-col gap-2 opacity-0 transition-all duration-300 group-hover:opacity-100 group-hover:translate-x-0 translate-x-2"
@@ -394,7 +385,6 @@
                   </a>
                 </div>
               </div>
-
               <!-- Content Area -->
               <div class="flex flex-1 flex-col p-4">
                 <h3
@@ -430,7 +420,6 @@
             </article>
           </template>
         </div>
-
         <p
           x-show="!videoLoading && !videos.length"
           class="py-8 text-center text-slate-500"
@@ -446,14 +435,5 @@
         ></button>
       </section>
     </div>
-
-    <script>
-      // Initialize Lucide icons after Alpine updates DOM
-      document.addEventListener("alpine:initialized", () => {
-        window.Alpine.effect(() => {
-          setTimeout(() => lucide.createIcons(), 50);
-        });
-      });
-    </script>
   </body>
 </html>
