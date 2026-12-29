@@ -1,7 +1,7 @@
 from typing import List
 
 from app.db import get_qdrant_client
-from app.models.topics import Topic, TopicSearchRequest
+from app.models.topics import Topic, TopicSearchRequest, TopicVideosRequest
 from app.services.topic_search import TopicSearchService
 from fastapi import APIRouter, Depends, Query
 from qdrant_client import QdrantClient
@@ -20,6 +20,36 @@ def list_topics(
 def search_topics(
     request: TopicSearchRequest, client: QdrantClient = Depends(get_qdrant_client)
 ):
+    mmr_dict = request.mmr.dict() if request.mmr else None
     return TopicSearchService(client).search_topics(
-        request.query, request.codes, request.limit
+        query=request.query,
+        codes=request.codes,
+        limit=request.limit,
+        weight_dense=request.weight_dense,
+        weight_sparse=request.weight_sparse,
+        min_size=request.min_size,
+        date_from=request.date_from,
+        date_to=request.date_to,
+        mmr_params=mmr_dict,
     )
+
+
+@router.post("/videos", response_model=dict)
+def get_topic_videos(
+    request: TopicVideosRequest, client: QdrantClient = Depends(get_qdrant_client)
+):
+    """Get videos associated with a specific topic."""
+    service = TopicSearchService(client)
+    videos, total_count = service.get_videos_by_topic(
+        topic_id=request.topic_id,
+        limit=request.limit,
+        offset=request.offset,
+        sort_by=request.sort_by,
+        completion_filter=request.completion_filter,
+    )
+    return {
+        "items": videos,
+        "total": total_count,
+        "limit": request.limit,
+        "offset": request.offset,
+    }
