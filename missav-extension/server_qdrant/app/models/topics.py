@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, field_validator
 
@@ -47,18 +47,37 @@ class MmrParams(BaseModel):
     candidates_limit: int = 100
 
 
+class VectorWeights(BaseModel):
+    """Weights for different vector fields in hybrid search."""
+
+    title_dense: float = 0.4
+    details_dense: float = 0.2
+    title_sparse: float = 0.2
+    details_sparse: float = 0.2
+
+
 class TopicSearchRequest(BaseModel):
     query: str
     codes: Optional[List[str]] = None
     limit: int = 10
-    # Weighted RRF
     weight_dense: float = 0.5
     weight_sparse: float = 0.5
-    # Additional Filters
     min_size: Optional[int] = None
     date_from: Optional[str] = None
     date_to: Optional[str] = None
-    # Diversity
+    mmr: Optional[MmrParams] = None
+
+
+class TopicListRequest(BaseModel):
+    """Request model for listing topics with optional filtering."""
+
+    codes: Optional[List[str]] = None
+    limit: int = 100
+    offset: int = 0
+    query: Optional[str] = None
+    min_size: Optional[int] = None
+    weight_dense: float = 0.5
+    weight_sparse: float = 0.5
     mmr: Optional[MmrParams] = None
 
 
@@ -68,5 +87,16 @@ class TopicVideosRequest(BaseModel):
     topic_id: str
     limit: int = 50
     offset: int = 0
-    sort_by: str = "topic_score"
-    completion_filter: str = "all"
+    sort_by: Literal["topic_score", "release_date", "relevance"] = "topic_score"
+    completion_filter: Literal["all", "complete", "incomplete", "no_release_date"] = (
+        "all"
+    )
+
+    # New Search & Filter Params
+    query: Optional[str] = None
+    weights: Optional[VectorWeights] = None
+    mmr: Optional[MmrParams] = None
+    genres: Optional[List[str]] = None
+    genres_mode: Literal["any", "all"] = "any"
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TopicWizard Web — Interactive Topic Model Explorer</title>
+    <link rel="stylesheet" href="styles.css" />
+    <!-- Apache ECharts -->
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+  </head>
+  <body>
+    <!-- Sidebar Navigation -->
+    <nav class="sidebar" id="sidebar">
+      <div class="logo">
+        <span class="logo-icon">🔮</span>
+        <h1>TopicWizard</h1>
+      </div>
+      <ul class="nav-list">
+        <li class="nav-item active" data-page="topics">
+          <span class="nav-icon">📊</span> Topics
+        </li>
+        <li class="nav-item" data-page="words">
+          <span class="nav-icon">🔤</span> Words
+        </li>
+        <li class="nav-item" data-page="documents">
+          <span class="nav-icon">📄</span> Documents
+        </li>
+        <li class="nav-item" data-page="groups">
+          <span class="nav-icon">🏷️</span> Groups
+        </li>
+      </ul>
+      <div class="sidebar-footer">
+        <small>Model: KeyNMF · 20 Topics · 5,000 Docs</small>
+      </div>
+    </nav>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      <!-- ==================== TOPICS PAGE ==================== -->
+      <section class="page active" id="page-topics">
+        <header class="page-header">
+          <h2>Topics Overview</h2>
+          <p class="subtitle">
+            Inter-topic distance map (UMAP) &amp; topic-word distributions
+          </p>
+        </header>
+
+        <div class="grid-layout grid-2col">
+          <!-- Inter-Topic Map -->
+          <div class="card">
+            <div class="card-header">
+              <h3>Inter-Topic Map</h3>
+              <span class="badge">UMAP Projection</span>
+            </div>
+            <div class="chart-container" id="chart-inter-topic-map"></div>
+            <div class="info-bar">
+              <span>Bubble size = topic importance score</span>
+              <span id="topic-hover-info">Hover a topic to inspect</span>
+            </div>
+          </div>
+
+          <!-- Topic Word Distribution -->
+          <div class="card">
+            <div class="card-header">
+              <h3>Topic-Word Plot</h3>
+              <select id="topic-selector" class="topic-select">
+                <!-- populated by JS -->
+              </select>
+            </div>
+            <div class="chart-container" id="chart-topic-word"></div>
+          </div>
+        </div>
+
+        <!-- Word Cloud Row -->
+        <div class="card full-width">
+          <div class="card-header">
+            <h3>Topic Word Cloud</h3>
+            <span class="badge" id="wc-topic-label">Select a topic above</span>
+          </div>
+          <div class="wordcloud-container" id="wordcloud-area">
+            <!-- CSS-based word cloud populated by JS -->
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== WORDS PAGE ==================== -->
+      <section class="page" id="page-words">
+        <header class="page-header">
+          <h2>Word Exploration</h2>
+          <p class="subtitle">
+            Semantic word map &amp; word-topic associations
+          </p>
+        </header>
+
+        <div class="grid-layout grid-2col">
+          <!-- Word Map Scatter -->
+          <div class="card">
+            <div class="card-header">
+              <h3>Word Map</h3>
+              <span class="badge">UMAP Word Embeddings</span>
+            </div>
+            <div class="chart-container" id="chart-word-map"></div>
+            <div class="info-bar">
+              <span id="word-hover-info"
+                >Click a word to see its topical distribution</span
+              >
+            </div>
+          </div>
+
+          <!-- Word-Topic Bar Chart -->
+          <div class="card">
+            <div class="card-header">
+              <h3>Word-Topic Distribution</h3>
+              <span class="badge" id="selected-word-label"
+                >No word selected</span
+              >
+            </div>
+            <div class="chart-container" id="chart-word-topic"></div>
+          </div>
+        </div>
+
+        <!-- Word Associations -->
+        <div class="card full-width">
+          <div class="card-header">
+            <h3>Word Associations</h3>
+            <span class="badge" id="assoc-word-label">—</span>
+          </div>
+          <div class="associations-grid" id="associations-area">
+            <p class="placeholder-text">
+              Click a word on the map to view its nearest neighbors
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== DOCUMENTS PAGE ==================== -->
+      <section class="page" id="page-documents">
+        <header class="page-header">
+          <h2>Documents</h2>
+          <p class="subtitle">
+            Document map &amp; per-document topic breakdown
+          </p>
+        </header>
+
+        <div class="grid-layout grid-2col">
+          <!-- Document Map -->
+          <div class="card">
+            <div class="card-header">
+              <h3>Document Map</h3>
+              <span class="badge">Colored by Dominant Topic</span>
+            </div>
+            <div class="chart-container" id="chart-doc-map"></div>
+          </div>
+
+          <!-- Document Topic Breakdown -->
+          <div class="card">
+            <div class="card-header">
+              <h3>Document-Topic Plot</h3>
+              <select id="doc-selector" class="topic-select">
+                <!-- populated by JS -->
+              </select>
+            </div>
+            <div class="chart-container" id="chart-doc-topic"></div>
+          </div>
+        </div>
+
+        <!-- Document Viewer -->
+        <div class="card full-width">
+          <div class="card-header">
+            <h3>Document Viewer</h3>
+            <span class="badge" id="doc-viewer-label">Select a document</span>
+          </div>
+          <div class="doc-viewer" id="doc-viewer-area">
+            <p class="placeholder-text">
+              Choose a document from the dropdown to inspect its content and
+              highlighted topic words.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== GROUPS PAGE ==================== -->
+      <section class="page" id="page-groups">
+        <header class="page-header">
+          <h2>Groups</h2>
+          <p class="subtitle">
+            User-defined group semantics &amp; topic distributions
+          </p>
+        </header>
+
+        <div class="grid-layout grid-2col">
+          <!-- Group Map -->
+          <div class="card">
+            <div class="card-header">
+              <h3>Group Map</h3>
+              <span class="badge">UMAP Group-Topic Projections</span>
+            </div>
+            <div class="chart-container" id="chart-group-map"></div>
+          </div>
+
+          <!-- Group-Topic Stacked Bar -->
+          <div class="card">
+            <div class="card-header">
+              <h3>Group-Topic Plot</h3>
+              <span class="badge">Stacked Importance</span>
+            </div>
+            <div class="chart-container" id="chart-group-topic"></div>
+          </div>
+        </div>
+
+        <!-- Group Word Cloud -->
+        <div class="card full-width">
+          <div class="card-header">
+            <h3>Group Lexical Content</h3>
+            <span class="badge" id="group-wc-label"
+              >Hover a group on the map</span
+            >
+          </div>
+          <div class="wordcloud-container" id="group-wordcloud-area">
+            <p class="placeholder-text">
+              Hover over a group bubble to see its characteristic words
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>
