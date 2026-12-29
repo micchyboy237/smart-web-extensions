@@ -1,1 +1,6 @@
+.env
+.env.*
+
 generated/
+
+missav-extension/server_qdrant/data

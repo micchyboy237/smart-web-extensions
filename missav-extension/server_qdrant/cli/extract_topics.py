@@ -32,12 +32,17 @@ Usage (run from the server_qdrant folder):
     # Label videos without topics and recount topic sizes (no refit)
     python -m cli.extract_topics --codes hodv --assign-only
 
-    # Process every code
+    # Process every code that is not finished yet (safe to stop and rerun)
     python -m cli.extract_topics --all
 
+    # Redo codes that were already saved
+    python -m cli.extract_topics --codes hodv --overwrite
+    python -m cli.extract_topics --all --overwrite
+
 Notes:
-    - Running a full extract again replaces that code's topics and may
-      renumber the topic_ids.
+    - Finished codes are skipped unless --overwrite is given. A dry run
+      writes nothing, so it never skips.
+    - Overwriting replaces that code's topics and may renumber the topic_ids.
     - --assign-only uses the same details setting as the saved model, and
       does not change keywords, representatives or run settings.
     - A failed code is logged and skipped; the others still run.
@@ -89,6 +94,12 @@ def main() -> None:
         help="use titles and genres only (default: also use details); "
         "ignored with --assign-only",
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="redo codes that are already saved (default: skip them); "
+        "not allowed with --assign-only",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--dry-run",
@@ -101,6 +112,8 @@ def main() -> None:
         help="label videos that have no topics and recount sizes, using the saved model",
     )
     args = parser.parse_args()
+    if args.overwrite and args.assign_only:
+        parser.error("--overwrite cannot be used with --assign-only")
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s | %(message)s"
     )
@@ -110,6 +123,15 @@ def main() -> None:
     client = get_qdrant_client()
     extractor = TopicExtractor(client, LlamaCppEncoder())
     codes = args.codes or [h["value"] for h in FacetService(client).get_code_facets()]
+    # Dry runs write nothing and assign-only needs finished codes: never skip those
+    if not (args.overwrite or args.dry_run or args.assign_only):
+        total = len(codes)
+        codes = [c for c in codes if not extractor.is_done(c)]
+        logger.info(
+            "Skipping %d finished codes (use --overwrite to redo), %d remaining",
+            total - len(codes),
+            len(codes),
+        )
     if not args.dry_run:
         extractor.ensure_schema()
     failed = []

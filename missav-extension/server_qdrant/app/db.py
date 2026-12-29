@@ -9,7 +9,7 @@ def get_qdrant_client() -> QdrantClient:
     client = QdrantClient(
         url=settings.QDRANT_URL,
         api_key=settings.QDRANT_API_KEY,
-        timeout=30,
+        timeout=300,
         prefer_grpc=False,
     )
     return client

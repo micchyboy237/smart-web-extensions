@@ -157,6 +157,11 @@ class TopicExtractor:
             k, encoder=self.encoder, vectorizer=vectorizer, top_n=15, random_state=42
         )
 
+    def is_done(self, code: str) -> bool:
+        """True if a full extract of this code finished successfully."""
+        # META_FILE is written last, so a half-finished run does not count
+        return (self.model_path(code.lower()) / META_FILE).is_file()
+
     def extract(
         self,
         code: str,
