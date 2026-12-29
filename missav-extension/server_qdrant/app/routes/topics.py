@@ -22,7 +22,6 @@ def list_topics(
     """List topics with optional semantic search and filtering."""
     service = TopicSearchService(client)
     mmr_dict = request.mmr.dict() if request.mmr else None
-
     if request.query:
         return service.search_topics(
             query=request.query,
@@ -32,11 +31,8 @@ def list_topics(
             weight_sparse=request.weight_sparse,
             min_size=request.min_size,
             mmr_params=mmr_dict,
-            # Note: list_topics doesn't currently support date filters on topics themselves
-            # but search_topics does.
         )
     else:
-        # Fallback to simple listing if no query
         return service.list_topics(
             codes=request.codes,
             limit=request.limit,
@@ -84,7 +80,6 @@ def get_topic_videos(
     service = TopicSearchService(client)
     weights_dict = request.weights.dict() if request.weights else None
     mmr_dict = request.mmr.dict() if request.mmr else None
-
     videos, total_count = service.get_videos_by_topic(
         topic_id=request.topic_id,
         limit=request.limit,
@@ -111,13 +106,30 @@ def get_topic_videos(
 def get_topic_words(
     topic_id: str,
     top_n: int = Query(50, description="Number of top words to return"),
+    query: Optional[str] = Query(None, description="Filter words by substring"),
     client: QdrantClient = Depends(get_qdrant_client),
 ):
     """Get full word distribution for a topic for advanced visualizations."""
     service = TopicSearchService(client)
     try:
-        return service.get_topic_words(topic_id, top_n)
+        return service.get_topic_words(topic_id, top_n, query=query)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/words", response_model=dict)
+def get_global_topic_words(
+    codes: Optional[List[str]] = Query(None, description="Filter by specific codes"),
+    top_n: int = Query(100, description="Number of top words to return"),
+    query: Optional[str] = Query(None, description="Filter words by substring"),
+    client: QdrantClient = Depends(get_qdrant_client),
+):
+    """Get aggregated top keywords across all topics."""
+    service = TopicSearchService(client)
+    try:
+        words = service.get_global_topic_words(codes=codes, top_n=top_n, query=query)
+        return {"words": words, "total_unique_terms": len(words)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

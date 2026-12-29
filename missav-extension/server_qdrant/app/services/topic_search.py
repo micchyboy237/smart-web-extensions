@@ -14,7 +14,6 @@ from qdrant_client.http import models
 
 logger = logging.getLogger(__name__)
 
-# Mapping from logical weight keys to actual Qdrant vector names
 WEIGHT_TO_VECTOR_MAP = {
     "title_dense": settings.TITLE_DENSE_VECTOR,
     "details_dense": settings.DETAILS_DENSE_VECTOR,
@@ -48,14 +47,11 @@ class TopicSearchService:
         if codes:
             match = models.MatchAny(any=[c.lower() for c in codes])
             must_conditions.append(models.FieldCondition(key="code", match=match))
-
         if min_size is not None:
             must_conditions.append(
                 models.FieldCondition(key="size", range=models.Range(gte=min_size))
             )
-
         scroll_filter = models.Filter(must=must_conditions) if must_conditions else None
-
         points, _ = self.client.scroll(
             self.collection_name,
             scroll_filter=scroll_filter,
@@ -107,12 +103,10 @@ class TopicSearchService:
                 )
             except ValueError:
                 pass
-
         search_filter = models.Filter(must=must_conditions) if must_conditions else None
 
         dense = EmbeddingService().embed_query(query)
         sparse = models.Document(text=query, model="Qdrant/bm25")
-
         base_limit = limit * 4
         if mmr_params and mmr_params.get("enabled"):
             base_limit = mmr_params.get("candidates_limit", 100)
@@ -128,10 +122,8 @@ class TopicSearchService:
                 limit=base_limit,
             ),
         ]
-
         final_query = None
         using_vector = None
-
         if mmr_params and mmr_params.get("enabled"):
             diversity = mmr_params.get("diversity", 0.5)
             final_query = models.NearestQuery(
@@ -174,15 +166,11 @@ class TopicSearchService:
         date_to: Optional[str] = None,
     ) -> Tuple[List[Dict], int]:
         """Retrieve videos associated with a specific topic with optional semantic search."""
-
-        # Base filter for topic membership
         must_conditions = [
             models.FieldCondition(
                 key="topic_ids", match=models.MatchValue(value=topic_id)
             )
         ]
-
-        # Add standard filters from FilterBuilder
         extra_filter = FilterBuilder.build(
             genres=genres,
             genres_mode=genres_mode,
@@ -192,15 +180,12 @@ class TopicSearchService:
         )
         if extra_filter and extra_filter.must:
             must_conditions.extend(extra_filter.must)
-
         search_filter = models.Filter(must=must_conditions)
 
         if query:
-            # Hybrid Search Mode
             embedding_service = EmbeddingService()
             dense = embedding_service.embed_query(query)
             sparse = models.Document(text=query, model="Qdrant/bm25")
-
             default_weights = {
                 "title_dense": 0.4,
                 "details_dense": 0.2,
@@ -208,13 +193,9 @@ class TopicSearchService:
                 "details_sparse": 0.2,
             }
             w = {**default_weights, **(weights or {})}
-
             base_prefetch_limit = (limit + offset) * 2
-
             prefetches = []
             active_weights = []
-
-            # Map logical keys to actual vector names
             for logical_key, vector_name in WEIGHT_TO_VECTOR_MAP.items():
                 weight_val = w.get(logical_key, 0)
                 if weight_val > 0:
@@ -237,10 +218,8 @@ class TopicSearchService:
                             )
                         )
                     active_weights.append(weight_val)
-
             final_query = None
             using_vector = None
-
             if mmr_params and mmr_params.get("enabled"):
                 diversity = mmr_params.get("diversity", 0.5)
                 candidates_limit = mmr_params.get("candidates_limit", 100)
@@ -253,13 +232,11 @@ class TopicSearchService:
                 using_vector = settings.TITLE_DENSE_VECTOR
                 prefetches = []
             else:
-                # Weighted RRF
                 if active_weights:
                     final_query = models.RrfQuery(
                         rrf=models.Rrf(weights=active_weights)
                     )
                 else:
-                    # Fallback if all weights are 0
                     final_query = models.NearestQuery(nearest=dense)
                     using_vector = settings.TITLE_DENSE_VECTOR
 
@@ -273,22 +250,17 @@ class TopicSearchService:
                 with_payload=True,
                 with_vectors=False,
             )
-
             processed_results = []
             for point in results.points:
                 payload = point.payload.copy() if point.payload else {}
                 payload["score"] = point.score
                 payload["id"] = str(point.id)
                 processed_results.append(payload)
-
-            # Count total for pagination info
             count_result = self.client.count(
                 self.videos_collection, count_filter=search_filter, exact=False
             )
             return processed_results, count_result.count
-
         else:
-            # Legacy Scroll Mode (Sorted by metadata)
             points, next_offset = self.client.scroll(
                 self.videos_collection,
                 scroll_filter=search_filter,
@@ -297,7 +269,6 @@ class TopicSearchService:
                 with_payload=True,
                 with_vectors=False,
             )
-
             results = []
             for point in points:
                 payload = point.payload or {}
@@ -305,19 +276,19 @@ class TopicSearchService:
                 score = topic_scores.get(topic_id, 0.0)
                 result_item = {"id": str(point.id), "score": score, **payload}
                 results.append(result_item)
-
             if sort_by == "topic_score":
                 results.sort(key=lambda x: x.get("score", 0), reverse=True)
             elif sort_by == "release_date":
                 results.sort(key=lambda x: x.get("release_date", ""), reverse=True)
-
             count_result = self.client.count(
                 self.videos_collection, count_filter=search_filter, exact=False
             )
             return results, count_result.count
 
-    def get_topic_words(self, topic_id: str, top_n: int = 50) -> Dict[str, Any]:
-        """Get full word distribution for a topic from the saved model."""
+    def get_topic_words(
+        self, topic_id: str, top_n: int = 50, query: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Get full word distribution for a topic with optional text filtering."""
         try:
             code, idx_str = topic_id.split(":")
             topic_idx = int(idx_str)
@@ -325,4 +296,141 @@ class TopicSearchService:
             raise ValueError(
                 f"Invalid topic_id format: {topic_id}. Expected 'code:index'"
             )
-        return self.extractor.get_topic_word_distribution(code, topic_idx, top_n)
+
+        # Get raw data from extractor (fetch more to account for filtering)
+        raw_data = self.extractor.get_topic_word_distribution(
+            code, topic_idx, top_n * 3
+        )
+
+        words = raw_data.get("words", [])
+
+        # Apply Query Filter
+        if query:
+            query_lower = query.lower()
+            filtered_words = []
+            for w in words:
+                term = w["word"]
+                if query_lower in term.lower():
+                    # Add priority flag for sorting
+                    w["_starts_with"] = term.lower().startswith(query_lower)
+                    filtered_words.append(w)
+            words = filtered_words
+
+            # Sort: Starts-with first, then by importance
+            words.sort(
+                key=lambda x: (not x.get("_starts_with", False), -x["importance"])
+            )
+
+            # Clean up temp field
+            for w in words:
+                w.pop("_starts_with", None)
+
+        else:
+            words.sort(key=lambda x: x["importance"], reverse=True)
+
+        final_words = words[:top_n]
+
+        return {
+            "topic_id": topic_id,
+            "words": final_words,
+            "vocab_size": len(final_words),
+            "filtered_from": raw_data.get("vocab_size", 0),
+        }
+
+    def get_global_topic_words(
+        self,
+        codes: Optional[List[str]] = None,
+        top_n: int = 100,
+        query: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Aggregate top keywords across all topics with optional text filtering."""
+        # 1. Build filter
+        must_conditions = []
+        if codes:
+            match = models.MatchAny(any=[c.lower() for c in codes])
+            must_conditions.append(models.FieldCondition(key="code", match=match))
+
+        search_filter = models.Filter(must=must_conditions) if must_conditions else None
+
+        # 2. Scroll through all topics
+        offset = None
+        all_keywords = {}
+
+        while True:
+            points, offset = self.client.scroll(
+                self.collection_name,
+                scroll_filter=search_filter,
+                limit=500,
+                offset=offset,
+                with_payload=["keywords", "code"],
+                with_vectors=False,
+            )
+
+            for point in points:
+                payload = point.payload or {}
+                keywords = payload.get("keywords", [])
+
+                for kw in keywords:
+                    term = kw["term"]
+
+                    # Apply Query Filter
+                    if query:
+                        q_lower = query.lower()
+                        t_lower = term.lower()
+                        if q_lower not in t_lower:
+                            continue
+
+                    score = kw.get("score", 0)
+                    doc_count = kw.get("doc_count", 0)
+
+                    if term not in all_keywords:
+                        all_keywords[term] = {
+                            "term": term,
+                            "total_doc_count": 0,
+                            "avg_score": 0,
+                            "occurrences": 0,
+                            "scores_sum": 0,
+                            "_starts_with": False,  # Default
+                        }
+
+                    # Update starts_with flag if it matches start
+                    if query and term.lower().startswith(query.lower()):
+                        all_keywords[term]["_starts_with"] = True
+
+                    all_keywords[term]["total_doc_count"] += doc_count
+                    all_keywords[term]["scores_sum"] += score
+                    all_keywords[term]["occurrences"] += 1
+
+            if offset is None:
+                break
+
+        # 3. Process and Sort
+        result_list = []
+        for term, data in all_keywords.items():
+            avg_score = (
+                data["scores_sum"] / data["occurrences"]
+                if data["occurrences"] > 0
+                else 0
+            )
+            result_list.append(
+                {
+                    "term": term,
+                    "total_doc_count": data["total_doc_count"],
+                    "avg_score": round(avg_score, 4),
+                    "topic_occurrences": data["occurrences"],
+                    "_starts_with": data["_starts_with"],
+                }
+            )
+
+        # SORTING:
+        # 1. Prioritize words starting with the query (True > False)
+        # 2. Then sort by popularity (doc_count)
+        result_list.sort(key=lambda x: (not x["_starts_with"], -x["total_doc_count"]))
+
+        # Clean up temporary field and limit
+        final_results = []
+        for item in result_list[:top_n]:
+            item.pop("_starts_with", None)
+            final_results.append(item)
+
+        return final_results
