@@ -669,6 +669,48 @@ document.querySelectorAll(".nav-item").forEach((item) => {
 });
 
 // ============================================================
+// SEARCH & FILTER LOGIC
+// ============================================================
+function initFilters() {
+  // 1. Global Search
+  const searchInput = document.getElementById("global-search");
+  searchInput.addEventListener("input", (e) => {
+    const query = e.target.value.toLowerCase();
+    if (query.length < 2) return;
+
+    // Simple console log for demo; in a real app, this would highlight results
+    const topicMatch = DATA.topicNames.findIndex((n) => n.includes(query));
+    if (topicMatch !== -1) {
+      console.log(`Found topic: ${DATA.topicNames[topicMatch]}`);
+      // Optional: Auto-navigate to topics page and select it
+      document.querySelector('[data-page="topics"]').click();
+      document.getElementById("topic-selector").value = topicMatch;
+      selectedTopic = topicMatch;
+      updateTopicWordChart(selectedTopic);
+      updateWordCloud(selectedTopic);
+    }
+  });
+
+  // 2. Topic Importance Filter
+  const highImpFilter = document.getElementById("filter-high-importance");
+  highImpFilter.addEventListener("change", () => {
+    updateInterTopicMap();
+  });
+
+  // 3. Word Density Filter
+  const densitySlider = document.getElementById("word-density-slider");
+  const densityVal = document.getElementById("density-val");
+
+  densitySlider.addEventListener("input", (e) => {
+    const val = parseInt(e.target.value);
+    // Invert logic: 1 = 100% (show all), 10 = 10% (show few)
+    const percent = Math.round((11 - val) * 10);
+    densityVal.textContent = `${percent}%`;
+    updateWordMap();
+  });
+}
+
+// ============================================================
 // TOPICS PAGE
 // ============================================================
 function initTopicsPage() {
@@ -691,57 +733,7 @@ function initTopicsPage() {
     document.getElementById("chart-inter-topic-map"),
   );
   charts.interTopicMap = mapChart;
-
-  const mapOption = {
-    tooltip: {
-      trigger: "item",
-      backgroundColor: "#222636",
-      borderColor: "#3e4460",
-      textStyle: { color: "#e8eaf0", fontSize: 13 },
-      formatter: function (params) {
-        const t = params.dataIndex;
-        return (
-          `<strong>${DATA.topicNames[t]}</strong><br/>` +
-          `Importance: ${DATA.topicImportance[t].toFixed(2)}<br/>` +
-          `Position: (${params.data[0].toFixed(2)}, ${params.data[1].toFixed(2)})`
-        );
-      },
-    },
-    xAxis: { show: false },
-    yAxis: { show: false },
-    series: [
-      {
-        type: "scatter",
-        symbolSize: function (data) {
-          return 12 + DATA.topicImportance[data[2]] * 18;
-        },
-        itemStyle: {
-          color: function (params) {
-            return getTopicColor(params.dataIndex);
-          },
-          shadowBlur: 12,
-          shadowColor: function (params) {
-            return getTopicColor(params.dataIndex) + "60";
-          },
-        },
-        label: {
-          show: true,
-          formatter: function (params) {
-            return String(params.dataIndex);
-          },
-          color: "#fff",
-          fontSize: 11,
-          fontWeight: "bold",
-        },
-        emphasis: {
-          scale: 1.5,
-          label: { fontSize: 14 },
-        },
-        data: DATA.topicPositions.map((p, i) => [p.x, p.y, i]),
-      },
-    ],
-  };
-  mapChart.setOption(mapOption);
+  updateInterTopicMap(); // Initial render with filter logic
 
   // Hover info
   mapChart.on("mouseover", function (params) {
@@ -765,6 +757,73 @@ function initTopicsPage() {
 
   // Initial Word Cloud
   updateWordCloud(selectedTopic);
+}
+
+function updateInterTopicMap() {
+  const chart = charts.interTopicMap;
+  if (!chart) return;
+
+  const showHighOnly = document.getElementById(
+    "filter-high-importance",
+  ).checked;
+
+  const filteredData = DATA.topicPositions
+    .map((p, i) => {
+      if (showHighOnly && DATA.topicImportance[i] < 2.0) return null;
+      return [p.x, p.y, i];
+    })
+    .filter((d) => d !== null);
+
+  const option = {
+    tooltip: {
+      trigger: "item",
+      backgroundColor: "#222636",
+      borderColor: "#3e4460",
+      textStyle: { color: "#e8eaf0", fontSize: 13 },
+      formatter: function (params) {
+        const t = params.data[2];
+        return (
+          `<strong>${DATA.topicNames[t]}</strong><br/>` +
+          `Importance: ${DATA.topicImportance[t].toFixed(2)}<br/>` +
+          `Position: (${params.data[0].toFixed(2)}, ${params.data[1].toFixed(2)})`
+        );
+      },
+    },
+    xAxis: { show: false },
+    yAxis: { show: false },
+    series: [
+      {
+        type: "scatter",
+        symbolSize: function (data) {
+          return 12 + DATA.topicImportance[data[2]] * 18;
+        },
+        itemStyle: {
+          color: function (params) {
+            return getTopicColor(params.data[2]);
+          },
+          shadowBlur: 12,
+          shadowColor: function (params) {
+            return getTopicColor(params.data[2]) + "60";
+          },
+        },
+        label: {
+          show: true,
+          formatter: function (params) {
+            return String(params.data[2]);
+          },
+          color: "#fff",
+          fontSize: 11,
+          fontWeight: "bold",
+        },
+        emphasis: {
+          scale: 1.5,
+          label: { fontSize: 14 },
+        },
+        data: filteredData,
+      },
+    ],
+  };
+  chart.setOption(option);
 }
 
 function updateTopicWordChart(topicIdx) {
@@ -857,41 +916,7 @@ function initWordsPage() {
   // Word Map
   const wmChart = echarts.init(document.getElementById("chart-word-map"));
   charts.wordMap = wmChart;
-
-  const wmOption = {
-    tooltip: {
-      trigger: "item",
-      backgroundColor: "#222636",
-      borderColor: "#3e4460",
-      textStyle: { color: "#e8eaf0" },
-      formatter: function (params) {
-        return `<strong>${params.data[2]}</strong>`;
-      },
-    },
-    xAxis: { show: false },
-    yAxis: { show: false },
-    series: [
-      {
-        type: "scatter",
-        symbolSize: 8,
-        itemStyle: { color: "#818cf8", opacity: 0.7 },
-        emphasis: {
-          scale: 2.5,
-          itemStyle: { color: "#fbbf24", opacity: 1 },
-        },
-        data: DATA.wordEmbeddings.map((w) => [w.x, w.y, w.word]),
-        // Use custom render for labels on hover
-        label: {
-          show: false,
-          formatter: "{@[2]}",
-          color: "#fbbf24",
-          fontSize: 12,
-          fontWeight: "bold",
-        },
-      },
-    ],
-  };
-  wmChart.setOption(wmOption);
+  updateWordMap(); // Initial render with filter logic
 
   // Click word
   wmChart.on("click", function (params) {
@@ -913,6 +938,53 @@ function initWordsPage() {
       top: "middle",
     },
   });
+}
+
+function updateWordMap() {
+  const chart = charts.wordMap;
+  if (!chart) return;
+
+  const densityVal = parseInt(
+    document.getElementById("word-density-slider").value,
+  );
+  // Filter logic: higher slider value = fewer words shown
+  const filteredWords = DATA.wordEmbeddings.filter(
+    (_, i) => i % densityVal === 0,
+  );
+
+  const option = {
+    tooltip: {
+      trigger: "item",
+      backgroundColor: "#222636",
+      borderColor: "#3e4460",
+      textStyle: { color: "#e8eaf0" },
+      formatter: function (params) {
+        return `<strong>${params.data[2]}</strong>`;
+      },
+    },
+    xAxis: { show: false },
+    yAxis: { show: false },
+    series: [
+      {
+        type: "scatter",
+        symbolSize: 8,
+        itemStyle: { color: "#818cf8", opacity: 0.7 },
+        emphasis: {
+          scale: 2.5,
+          itemStyle: { color: "#fbbf24", opacity: 1 },
+        },
+        data: filteredWords.map((w) => [w.x, w.y, w.word]),
+        label: {
+          show: false,
+          formatter: "{@[2]}",
+          color: "#fbbf24",
+          fontSize: 12,
+          fontWeight: "bold",
+        },
+      },
+    ],
+  };
+  chart.setOption(option);
 }
 
 function updateWordTopicChart(word) {
@@ -1306,6 +1378,7 @@ function updateGroupWordCloud(groupIdx) {
 // INITIALIZATION
 // ============================================================
 window.addEventListener("DOMContentLoaded", () => {
+  initFilters(); // Initialize search and filters
   initTopicsPage();
   initWordsPage();
   initDocumentsPage();

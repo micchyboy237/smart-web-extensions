@@ -77,6 +77,28 @@ body {
   background-clip: text;
 }
 
+/* NEW: Search Box */
+.search-box {
+  padding: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+#global-search {
+  width: 100%;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  outline: none;
+  font-size: 13px;
+  transition: border-color var(--transition);
+}
+
+#global-search:focus {
+  border-color: var(--accent);
+}
+
 .nav-list {
   list-style: none;
   padding: 16px 12px;
@@ -150,7 +172,7 @@ body {
   }
 }
 
-/* ===== Page Header ===== */
+/* ===== Page Header & Filters ===== */
 .page-header {
   margin-bottom: 28px;
 }
@@ -164,6 +186,34 @@ body {
 .subtitle {
   color: var(--text-secondary);
   font-size: 15px;
+}
+
+/* NEW: Filters Bar */
+.filters-bar {
+  display: flex;
+  gap: 20px;
+  padding: 12px 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  align-items: center;
+}
+
+.filter-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.filter-toggle input[type="checkbox"] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.filter-toggle input[type="range"] {
+  accent-color: var(--accent);
+  width: 120px;
+  cursor: pointer;
 }
 
 /* ===== Grid Layout ===== */
@@ -301,6 +351,7 @@ body {
   font-size: 14px;
   color: var(--text-primary);
   transition: all var(--transition);
+  cursor: pointer;
 }
 
 .assoc-chip:hover {

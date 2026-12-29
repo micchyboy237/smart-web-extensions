@@ -15,17 +15,18 @@ class LlamaCppEncoder(ExternalEncoder):
     """Uses the SAME model (and no prefix) as ingest, so that word vectors
     are comparable with the title vectors already stored in Qdrant."""
 
-    def __init__(self, model: str = EMBED_MODEL_LG):
+    def __init__(self, model: str = EMBED_MODEL_LG, batch_size: int = 192):
         self.model = model
+        self.batch_size = batch_size
 
     def encode(self, sentences: Iterable[str]) -> np.ndarray:
         texts = list(sentences)
         logger.info("Embedding %d texts with %s", len(texts), self.model)
-        # use_cache: words repeat across codes, so later codes get much faster
         return jet_embed(
             texts,
             model=self.model,
             return_format="numpy",
             show_progress=True,
             use_cache=True,
+            batch_size=self.batch_size,
         )
