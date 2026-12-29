@@ -1,7 +1,26 @@
 const API = "http://localhost:8000";
 const PAGE = 24;
+const PAYLOAD_FIELDS = [
+  "code",
+  "episode",
+  "title",
+  "genres",
+  "release_date",
+  "thumbnail",
+  "url",
+  "url_uncnsrd",
+  "url_engsub",
+  "video_id",
+  "preview",
+];
+const DEFAULT_WEIGHTS = () => ({
+  title_dense: 0.4,
+  details_dense: 0.2,
+  title_sparse: 0.2,
+  details_sparse: 0.2,
+});
+const DIVERSITY_LEVELS = { off: 0, low: 0.25, medium: 0.5, high: 0.8 };
 const log = (tag, ...a) => console.log(`[topics:${tag}]`, ...a);
-
 async function api(path, body) {
   const t = performance.now();
   const res = await fetch(
@@ -22,22 +41,22 @@ async function api(path, body) {
   if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
   return res.json();
 }
-
 const DEFAULT_VF = () => ({
   query: "",
-  sort: "topic_score",
+  searchMode: "hybrid",
+  weights: DEFAULT_WEIGHTS(),
+  diversity: 0,
   completion: "all",
   from: "",
   to: "",
   genres: [],
+  genresMode: "all",
 });
-
 // Preview Logic Helpers (Mirrored from videos/app.js)
 const playing = new Map(); // key -> <video> currently loaded
 const visible = new Set(); // keys of fully visible cards
 let viewportObserver = null;
 let settleTimer = null;
-
 function startVideo(key, el) {
   if (!el.getAttribute("src")) {
     if (!el.dataset.src) return;
@@ -47,19 +66,16 @@ function startVideo(key, el) {
   playing.set(key, el);
   if (el.paused) el.play()?.catch(() => {});
 }
-
 function releaseVideo(key, el) {
   el.pause();
   el.removeAttribute("src");
   el.load(); // aborts the download and frees the buffer
   playing.delete(key);
 }
-
 function resetVisibility() {
   clearTimeout(settleTimer);
   visible.clear();
 }
-
 function app() {
   let listGen = 0,
     videoGen = 0; // drop stale responses
@@ -79,22 +95,36 @@ function app() {
     topic: null,
     words: [],
     videos: [],
-    total: 0,
     videoLoading: false,
     hover: null,
     vf: DEFAULT_VF(),
+    // /search pagination state (no server-side total; use next_offset)
+    vNextOffset: null,
+    vExhausted: false,
+    // Genres facet state
+    allGenres: [],
+    genresModalOpen: false,
+    genreSearchQuery: "",
+    genreSortBy: "count",
+    genreSortOrder: "desc",
+    // Weights modal state
+    weightsOpen: false,
     // Play Visible State
     autoplayAll: false,
     autoPreviews: [],
     pageHidden: document.hidden,
-
     async boot() {
       // Turn <i data-lucide> into SVG each time video cards are rendered
       this.$watch("videos", () =>
         this.$nextTick(() => window.lucide?.createIcons()),
       );
       addEventListener("popstate", () => this.fromURL());
-      addEventListener("keydown", (e) => e.key === "Escape" && this.close());
+      addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+        if (this.genresModalOpen) this.genresModalOpen = false;
+        else if (this.weightsOpen) this.weightsOpen = false;
+        else this.close();
+      });
       // Visibility Change Listener
       document.addEventListener("visibilitychange", () => {
         this.pageHidden = document.hidden;
@@ -103,10 +133,10 @@ function app() {
       const hasQuery = !!p.get("q");
       // Hydrate autoplay state from URL if present
       this.autoplayAll = p.get("pv") === "true";
+      this.fetchGenres();
       if (!hasQuery) await this.loadAll();
       await this.fromURL();
     },
-
     async guard(fn) {
       this.error = "";
       try {
@@ -116,7 +146,6 @@ function app() {
         this.error = e.message;
       }
     },
-
     // The server's scroll offset is a point ID, so load once and page here.
     async loadAll() {
       this.loading = true;
@@ -125,7 +154,6 @@ function app() {
       });
       this.loading = false;
     },
-
     async fromURL() {
       const p = new URLSearchParams(location.search);
       this.query = p.get("q") || "";
@@ -134,22 +162,76 @@ function app() {
       this.autoplayAll = p.get("pv") === "true";
       await this.search(false);
       const t = this.all.find((x) => x.topic_id === p.get("topic"));
-      t ? await this.open(t, false) : (this.topic = null);
+      if (t) {
+        // Restore modal filters from URL before opening (no overwrite)
+        this.hydrateVfFromURL(p);
+        await this.open(t, false, true);
+      } else {
+        this.topic = null;
+      }
     },
-
+    hydrateVfFromURL(p) {
+      const vf = DEFAULT_VF();
+      vf.query = p.get("vq") || "";
+      const sm = p.get("vm");
+      if (sm === "dense" || sm === "sparse" || sm === "hybrid")
+        vf.searchMode = sm;
+      vf.genres = (p.get("vg") || "").split(",").filter(Boolean);
+      vf.genresMode = p.get("vgmode") === "any" ? "any" : "all";
+      const cf = p.get("vcf");
+      vf.completion =
+        cf === "complete" || cf === "incomplete" || cf === "no_release_date"
+          ? cf
+          : "all";
+      vf.from = p.get("vfrom") || "";
+      vf.to = p.get("vto") || "";
+      const div = p.get("vdiv");
+      vf.diversity = div && div in DIVERSITY_LEVELS ? DIVERSITY_LEVELS[div] : 0;
+      const w = p.get("vw");
+      if (w) {
+        try {
+          vf.weights = {
+            ...DEFAULT_WEIGHTS(),
+            ...JSON.parse(decodeURIComponent(w)),
+          };
+        } catch (e) {
+          log("url", "bad weights param", e.message);
+        }
+      }
+      this.vf = vf;
+    },
     syncURL(push) {
       const p = new URLSearchParams();
       if (this.query) p.set("q", this.query);
       if (this.code) p.set("code", this.code);
-      if (this.topic) p.set("topic", this.topic.topic_id);
       if (this.autoplayAll) p.set("pv", "true");
+      // Persist modal state so the URL reopens the modal with filters
+      if (this.topic) {
+        p.set("topic", this.topic.topic_id);
+        if (this.vf.query) p.set("vq", this.vf.query);
+        if (this.vf.searchMode !== "hybrid") p.set("vm", this.vf.searchMode);
+        if (this.vf.genres.length) p.set("vg", this.vf.genres.join(","));
+        if (this.vf.genresMode !== "all") p.set("vgmode", this.vf.genresMode);
+        if (this.vf.completion !== "all") p.set("vcf", this.vf.completion);
+        if (this.vf.from) p.set("vfrom", this.vf.from);
+        if (this.vf.to) p.set("vto", this.vf.to);
+        const divKey = Object.keys(DIVERSITY_LEVELS).find(
+          (k) => DIVERSITY_LEVELS[k] === Number(this.vf.diversity),
+        );
+        if (this.vf.diversity > 0 && divKey) p.set("vdiv", divKey);
+        const defaultWeights = DEFAULT_WEIGHTS();
+        if (
+          JSON.stringify(this.vf.weights) !== JSON.stringify(defaultWeights)
+        ) {
+          p.set("vw", encodeURIComponent(JSON.stringify(this.vf.weights)));
+        }
+      }
       history[push ? "pushState" : "replaceState"](
         null,
         "",
         `${location.pathname}?${p}`,
       );
     },
-
     async search(push = true) {
       const gen = ++listGen;
       const query = this.query.trim();
@@ -178,7 +260,6 @@ function app() {
       });
       if (gen === listGen) this.loading = false;
     },
-
     get codes() {
       const m = {};
       this.all.forEach((t) => (m[t.code] = (m[t.code] || 0) + 1));
@@ -186,12 +267,10 @@ function app() {
         .sort()
         .map((code) => ({ code, count: m[code] }));
     },
-
     setCode(value) {
       this.code = this.codeText = value.trim().toLowerCase();
       this.search();
     },
-
     get list() {
       const rows = (this.results ?? this.all).filter(
         (t) => (!this.code || t.code === this.code) && t.size >= this.minSize,
@@ -204,12 +283,15 @@ function app() {
       };
       return [...rows].sort(by[this.sort]);
     },
-
-    async open(topic, push = true) {
+    async open(topic, push = true, fromURL = false) {
       this.topic = topic;
       this.words = [];
       this.hover = null;
-      this.vf = DEFAULT_VF();
+      if (!fromURL) {
+        // Fresh filters; seed the modal query from the page's search query
+        this.vf = DEFAULT_VF();
+        this.vf.query = this.query.trim();
+      }
       document.body.style.overflow = "hidden";
       if (push) this.syncURL(true);
       // Reset previews when opening a new topic
@@ -224,16 +306,15 @@ function app() {
         log("words", "no saved model, using keywords", e.message);
       }
     },
-
     close() {
       if (!this.topic) return;
       videoGen++;
       this.clearPreviews();
       this.topic = this.hover = null;
+      this.genresModalOpen = this.weightsOpen = false;
       document.body.style.overflow = "";
-      this.syncURL(true);
+      this.syncURL(true); // drops modal params from the URL
     },
-
     get bars() {
       const rows = this.words.length
         ? this.words.map((w) => ({ term: w.word, value: w.importance }))
@@ -244,60 +325,125 @@ function app() {
       const max = Math.max(...rows.map((r) => r.value), 0) || 1;
       return rows.map((r) => ({ ...r, pct: (r.value / max) * 100 }));
     },
-
+    // ── Video loading ──
+    // Single path: POST /search/ with a topic_ids filter. The query may be
+    // empty (the server still returns the topic's videos, relevance-ranked).
     async loadVideos(reset) {
       const gen = ++videoGen;
       if (reset) {
         this.videos = [];
-        this.total = 0;
+        this.vNextOffset = null;
+        this.vExhausted = false;
         this.clearPreviews();
       }
       this.videoLoading = true;
       const f = this.vf;
       await this.guard(async () => {
-        const res = await api("/topics/videos", {
-          topic_id: this.topic.topic_id,
+        const body = {
+          query: f.query.trim(),
+          mode: f.searchMode,
           limit: PAGE,
-          offset: this.videos.length,
-          sort_by: f.sort,
+          topic_ids: [this.topic.topic_id],
           completion_filter: f.completion,
-          query: f.query.trim() || null,
           date_from: f.from || null,
           date_to: f.to || null,
           genres: f.genres.length ? f.genres : null,
-          genres_mode: "all",
-        });
+          genres_mode: f.genresMode,
+          weights: f.weights,
+          payload_fields: PAYLOAD_FIELDS,
+        };
+        if (!reset && this.vNextOffset != null) body.offset = this.vNextOffset;
+        if (f.diversity > 0)
+          body.mmr = {
+            enabled: true,
+            diversity: Number(f.diversity),
+            candidates_limit: 100,
+          };
+        const res = await api("/search/", body);
         if (gen !== videoGen) return;
-        this.videos.push(...res.items);
-        this.total = res.total;
+        this.videos.push(
+          ...res.results.map((v) => ({
+            ...v,
+            url: v.url || v.url_uncnsrd || v.url_engsub || null,
+          })),
+        );
+        this.vNextOffset = res.next_offset;
+        this.vExhausted = res.next_offset == null;
         // Observe new cards after data load
         this.$nextTick(() => this.observeCards());
       });
       if (gen === videoGen) this.videoLoading = false;
     },
-
     toggleGenre(g) {
       const i = this.vf.genres.indexOf(g);
       i < 0 ? this.vf.genres.push(g) : this.vf.genres.splice(i, 1);
+      this.syncURL();
       this.loadVideos(true);
     },
-
+    resetVf() {
+      this.vf = DEFAULT_VF();
+      this.vf.query = this.query.trim();
+      this.syncURL();
+      this.loadVideos(true);
+    },
+    // ── Genres facet ──
+    async fetchGenres() {
+      try {
+        const res = await fetch(`${API}/facets/genres?limit=1000&exact=false`);
+        if (!res.ok) throw new Error(res.statusText);
+        const data = await res.json();
+        this.allGenres = (data.hits || [])
+          .map((h) => ({ name: h.value, count: h.count }))
+          .filter((g) => g.count >= 10);
+      } catch (e) {
+        log("genres", e.message);
+      }
+    },
+    get sortedAllGenres() {
+      let genres = [...this.allGenres];
+      if (this.genreSearchQuery) {
+        const q = this.genreSearchQuery.toLowerCase();
+        genres = genres.filter((g) => g.name.toLowerCase().includes(q));
+      }
+      if (this.genreSortBy === "name") {
+        genres.sort((a, b) => a.name.localeCompare(b.name));
+        return this.genreSortOrder === "desc" ? genres.reverse() : genres;
+      }
+      genres.sort((a, b) => b.count - a.count);
+      return this.genreSortOrder === "asc" ? genres.reverse() : genres;
+    },
+    toggleGenreSort(by) {
+      if (this.genreSortBy === by)
+        this.genreSortOrder = this.genreSortOrder === "asc" ? "desc" : "asc";
+      else {
+        this.genreSortBy = by;
+        this.genreSortOrder = by === "count" ? "desc" : "asc";
+      }
+    },
+    // ── Vector weights ──
+    applyWeights() {
+      this.weightsOpen = false;
+      this.syncURL();
+      this.loadVideos(true);
+    },
+    resetWeights() {
+      this.vf.weights = DEFAULT_WEIGHTS();
+    },
     // --- Preview / Autoplay Logic ---
     _activeKeys() {
       // If modal is closed or page hidden, no previews active
       if (!this.topic || this.pageHidden) return new Set();
+      if (this.genresModalOpen || this.weightsOpen) return new Set();
       const keys = new Set(this.autoplayAll ? this.autoPreviews : []);
       if (this.hover) keys.add(`topic-${this.topic.topic_id}-${this.hover}`);
       return keys;
     },
-
     isPreviewActive(v) {
       return (
         !!v.preview &&
         this._activeKeys().has(`topic-${this.topic?.topic_id}-${v.id}`)
       );
     },
-
     syncPreviews() {
       const wanted = this._activeKeys();
       this.$nextTick(() => {
@@ -312,14 +458,12 @@ function app() {
         }
       });
     },
-
     toggleAutoplayAll() {
       this.autoplayAll = !this.autoplayAll;
       this.syncURL(true); // Save state to URL
       this.autoPreviews = [];
       this.observeCards();
     },
-
     observeCards() {
       viewportObserver?.disconnect();
       viewportObserver = null;
@@ -352,7 +496,6 @@ function app() {
           .forEach((card) => viewportObserver?.observe(card));
       });
     },
-
     clearPreviews() {
       resetVisibility();
       this.autoPreviews = [];
@@ -361,7 +504,6 @@ function app() {
         releaseVideo(key, el);
       }
     },
-
     previewError(key) {
       visible.delete(key);
       this.autoPreviews = this.autoPreviews.filter((k) => k !== key);

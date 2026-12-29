@@ -65,7 +65,6 @@
         </button>
       </form>
     </header>
-
     <main class="relative z-10 mx-auto max-w-[1600px] px-4 py-5">
       <div
         class="mb-4 flex flex-wrap items-center gap-3 text-xs text-slate-400"
@@ -167,7 +166,6 @@
         Show more topics
       </button>
     </main>
-
     <!-- Selected topic modal -->
     <div
       x-show="topic"
@@ -213,12 +211,11 @@
             ></a>
           </template>
         </div>
-
         <!-- Sticky filter form (-top-5 offsets the section's p-5) -->
         <form
           x-ref="filters"
           class="sticky -top-5 z-20 -mx-5 mb-3 flex flex-wrap gap-2 border-b border-white/5 bg-ink-900/95 px-5 py-3 text-xs backdrop-blur-xl"
-          @submit.prevent="loadVideos(true)"
+          @submit.prevent="loadVideos(true); syncURL()"
         >
           <input
             type="search"
@@ -227,39 +224,65 @@
             class="field min-w-0 flex-1"
           />
           <select
-            x-model="vf.sort"
-            @change="loadVideos(true)"
-            :disabled="vf.query"
+            x-model="vf.searchMode"
+            @change="syncURL(); loadVideos(true)"
             class="field"
+            title="Search algorithm"
           >
-            <option value="topic_score">Best match</option>
-            <option value="release_date">Newest</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="dense">Semantic</option>
+            <option value="sparse">Keyword</option>
           </select>
+          <button
+            type="button"
+            @click="weightsOpen = true"
+            class="field"
+            title="Adjust vector weights"
+          >
+            Weights
+          </button>
           <select
             x-model="vf.completion"
-            @change="loadVideos(true)"
+            @change="syncURL(); loadVideos(true)"
             class="field"
           >
             <option value="all">All data</option>
             <option value="complete">Has date</option>
+            <option value="incomplete">No date (incomplete)</option>
             <option value="no_release_date">No date</option>
           </select>
           <input
             type="date"
             x-model="vf.from"
-            @change="loadVideos(true)"
+            @change="syncURL(); loadVideos(true)"
             class="field"
             aria-label="Released from"
           />
           <input
             type="date"
             x-model="vf.to"
-            @change="loadVideos(true)"
+            @change="syncURL(); loadVideos(true)"
             class="field"
             aria-label="Released to"
           />
+          <select
+            x-model="vf.genresMode"
+            @change="syncURL(); loadVideos(true)"
+            :disabled="!vf.genres.length"
+            class="field"
+            title="Genre match mode"
+          >
+            <option value="any">Any genre</option>
+            <option value="all">All genres</option>
+          </select>
+          <button
+            type="button"
+            @click="genresModalOpen = true"
+            class="field"
+            x-text="`Genres (${vf.genres.length})`"
+          ></button>
+          <button type="button" @click="resetVf()" class="field">Reset</button>
         </form>
-
         <div class="mb-3 flex flex-wrap gap-1">
           <template x-for="g in vf.genres" :key="g"
             ><button
@@ -269,31 +292,47 @@
             ></button
           ></template>
         </div>
-
         <!-- Controls Bar for Video Grid -->
         <div class="mb-4 flex items-center justify-between">
           <h3 class="text-sm font-semibold">Videos</h3>
-          <button
-            type="button"
-            role="switch"
-            :aria-checked="autoplayAll.toString()"
-            @click="toggleAutoplayAll()"
-            class="inline-flex items-center gap-2 rounded-full border border-white/10 bg-ink-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 focus-visible:ring-2 focus-visible:ring-accent-500"
-            title="Play all previews that are fully in view"
-          >
-            <span>Play visible</span>
-            <span
-              class="relative h-3.5 w-6 rounded-full transition-colors"
-              :class="autoplayAll ? 'bg-accent-500' : 'bg-ink-600'"
+          <div class="flex items-center gap-2">
+            <div
+              class="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-ink-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-400"
+              title="Diversify results (MMR)"
             >
+              <i data-lucide="shuffle" class="h-3 w-3"></i>
+              <select
+                x-model="vf.diversity"
+                @change="syncURL(); loadVideos(true)"
+                class="cursor-pointer bg-transparent text-[11px] font-medium text-slate-300 focus:outline-none [color-scheme:dark]"
+              >
+                <option value="0">Diversity: off</option>
+                <option value="0.25">Low</option>
+                <option value="0.5">Medium</option>
+                <option value="0.8">High</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="autoplayAll.toString()"
+              @click="toggleAutoplayAll()"
+              class="inline-flex items-center gap-2 rounded-full border border-white/10 bg-ink-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 focus-visible:ring-2 focus-visible:ring-accent-500"
+              title="Play all previews that are fully in view"
+            >
+              <span>Play visible</span>
               <span
-                class="absolute left-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-transform"
-                :class="autoplayAll ? 'translate-x-2.5' : ''"
-              ></span>
-            </span>
-          </button>
+                class="relative h-3.5 w-6 rounded-full transition-colors"
+                :class="autoplayAll ? 'bg-accent-500' : 'bg-ink-600'"
+              >
+                <span
+                  class="absolute left-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-transform"
+                  :class="autoplayAll ? 'translate-x-2.5' : ''"
+                ></span>
+              </span>
+            </button>
+          </div>
         </div>
-
         <div class="grid-cards">
           <template x-for="v in videos" :key="v.id">
             <article
@@ -328,6 +367,14 @@
                 />
                 <!-- Badges -->
                 <div class="absolute left-2 top-2 flex gap-2">
+                  <div
+                    x-show="v.score != null"
+                    class="flex items-center gap-1 rounded-full bg-ink-950/80 px-2 py-0.5 text-[10px] font-bold text-accent-300 backdrop-blur-md ring-1 ring-white/10"
+                    title="Score"
+                  >
+                    <i data-lucide="target" class="h-3 w-3"></i>
+                    <span x-text="Number(v.score).toFixed(2)"></span>
+                  </div>
                   <div
                     x-show="v.release_date"
                     class="rounded-full bg-ink-950/80 px-2 py-0.5 text-[10px] font-bold text-slate-300 backdrop-blur-md ring-1 ring-white/10"
@@ -427,13 +474,186 @@
           No videos match these filters.
         </p>
         <button
-          x-show="videoLoading || videos.length < total"
+          x-show="videoLoading || !noMoreVideos"
           :disabled="videoLoading"
           @click="loadVideos(false)"
           class="field mx-auto mt-4 block"
           x-text="videoLoading ? 'Loading…' : 'Load more videos'"
         ></button>
+        <p
+          x-show="noMoreVideos && videos.length"
+          class="mt-2 text-center text-xs text-slate-600"
+          x-text="total != null ? `— all ${total} videos loaded —` : '— end of results —'"
+        ></p>
       </section>
+    </div>
+    <!-- ─── Genres modal ─── -->
+    <div
+      x-show="genresModalOpen"
+      x-cloak
+      class="fixed inset-0 z-[60] flex items-center justify-center p-4 modal-backdrop"
+      @click.self="genresModalOpen = false"
+      x-transition.opacity
+    >
+      <div
+        class="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-white/10 bg-ink-900 shadow-2xl"
+        x-transition.scale.origin.center
+      >
+        <div
+          class="flex items-center justify-between border-b border-white/10 p-4"
+        >
+          <h2 class="text-lg font-bold text-slate-100">Filter by Genres</h2>
+          <button
+            @click="genresModalOpen = false"
+            class="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-slate-200"
+          >
+            <i data-lucide="x" class="h-5 w-5"></i>
+          </button>
+        </div>
+        <div class="p-4">
+          <div class="mb-4 flex flex-wrap gap-2" x-show="vf.genres.length > 0">
+            <template x-for="g in vf.genres" :key="g">
+              <span
+                class="inline-flex items-center gap-1 rounded-full bg-accent-500/20 border border-accent-500/30 px-2 py-1 text-sm text-accent-200"
+              >
+                <span x-text="g"></span>
+                <button @click="toggleGenre(g)" class="hover:text-white ml-1">
+                  <i data-lucide="x" class="h-3 w-3"></i>
+                </button>
+              </span>
+            </template>
+          </div>
+          <div class="mb-4 relative">
+            <i
+              data-lucide="search"
+              class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+            ></i>
+            <input
+              x-model="genreSearchQuery"
+              type="text"
+              placeholder="Search genres..."
+              class="w-full rounded-lg border border-white/10 bg-ink-800 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-600 focus:border-accent-500/60 focus:outline-none"
+            />
+          </div>
+          <div class="mb-4 flex items-center gap-2">
+            <span class="text-xs text-slate-500">Sort by:</span>
+            <button
+              @click="toggleGenreSort('name')"
+              :class="genreSortBy === 'name' ? 'bg-accent-500 text-ink-950' : 'bg-ink-800 text-slate-400'"
+              class="rounded px-2 py-1 text-xs font-semibold transition"
+            >
+              Name
+            </button>
+            <button
+              @click="toggleGenreSort('count')"
+              :class="genreSortBy === 'count' ? 'bg-accent-500 text-ink-950' : 'bg-ink-800 text-slate-400'"
+              class="rounded px-2 py-1 text-xs font-semibold transition"
+            >
+              Count
+            </button>
+            <button
+              @click="genreSortOrder = genreSortOrder === 'asc' ? 'desc' : 'asc'"
+              class="ml-auto rounded bg-ink-800 p-1 text-slate-400 hover:text-slate-200"
+              :title="genreSortOrder === 'asc' ? 'Ascending' : 'Descending'"
+            >
+              <i
+                :data-lucide="genreSortOrder === 'asc' ? 'arrow-up' : 'arrow-down'"
+                class="h-4 w-4"
+              ></i>
+            </button>
+          </div>
+          <div class="max-h-[60vh] overflow-y-auto custom-scrollbar">
+            <div class="flex flex-wrap gap-2">
+              <template x-for="g in sortedAllGenres" :key="g.name">
+                <button
+                  @click="toggleGenre(g.name)"
+                  :class="vf.genres.includes(g.name) ? 'border-accent-500 bg-accent-500/15 text-accent-300' : 'border-white/10 bg-ink-800 text-slate-400 hover:border-white/20 hover:text-slate-200'"
+                  class="rounded-full border px-3 py-1.5 text-sm font-medium transition flex items-center gap-2"
+                >
+                  <span x-text="g.name"></span>
+                  <span
+                    class="rounded-full bg-ink-950 px-1.5 py-0.5 text-[10px] text-slate-500"
+                    x-text="g.count"
+                  ></span>
+                </button>
+              </template>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- ─── Vector weights modal (query mode) ─── -->
+    <div
+      x-show="weightsOpen"
+      x-cloak
+      class="fixed inset-0 z-[60] flex items-center justify-center p-4 modal-backdrop"
+      @click.self="weightsOpen = false"
+      x-transition.opacity
+    >
+      <div
+        class="relative w-full max-w-md overflow-hidden rounded-2xl border border-white/10 bg-ink-900 shadow-2xl"
+        x-transition.scale.origin.center
+      >
+        <div
+          class="flex items-center justify-between border-b border-white/10 p-4 bg-ink-950/50"
+        >
+          <h2 class="text-lg font-bold text-slate-100">Vector Weights</h2>
+          <button
+            @click="weightsOpen = false"
+            class="rounded-full p-1.5 text-slate-400 hover:bg-white/10 hover:text-slate-200"
+          >
+            <i data-lucide="x" class="h-5 w-5"></i>
+          </button>
+        </div>
+        <div
+          class="space-y-6 max-h-[70vh] overflow-y-auto custom-scrollbar p-6"
+        >
+          <p class="mb-4 text-xs text-slate-500">
+            Applies to the in-topic search results. Click Apply to re-run.
+          </p>
+          <template
+            x-for="key in ['title_dense','details_dense','title_sparse','details_sparse']"
+            :key="key"
+          >
+            <div>
+              <div class="mb-2 flex justify-between">
+                <label
+                  class="flex items-center gap-2 text-sm font-medium text-slate-300"
+                  x-text="key.replace('_', ' ')"
+                ></label>
+                <span
+                  class="rounded bg-accent-500/10 px-2 py-0.5 font-mono text-xs text-accent-400"
+                  x-text="vf.weights[key].toFixed(2)"
+                ></span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                x-model.number="vf.weights[key]"
+                class="h-2 w-full cursor-pointer appearance-none rounded-lg bg-ink-700"
+              />
+            </div>
+          </template>
+          <div
+            class="flex items-center justify-between border-t border-white/10 pt-4"
+          >
+            <button
+              @click="resetWeights()"
+              class="text-xs text-slate-400 underline decoration-slate-600 transition-all hover:text-slate-200 hover:decoration-slate-400"
+            >
+              Reset Defaults
+            </button>
+            <button
+              @click="applyWeights()"
+              class="flex items-center gap-2 rounded-lg bg-accent-500 px-4 py-2 text-sm font-semibold text-ink-950 transition hover:bg-accent-400"
+            >
+              <i data-lucide="check" class="h-4 w-4"></i> Apply & Search
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   </body>
 </html>
