@@ -1,12 +1,20 @@
+import logging
 import uuid
 from typing import Any, Dict, List, Optional
+
 from app.config import settings
+from app.models.topics import TOPIC_PAYLOAD_FIELDS
 from app.models.video import VideoIngestItem
 from jet.adapters.llama_cpp.chunking_utils import truncate_texts
 from jet.adapters.llama_cpp.config import EMBED_MODEL_LG
 from jet.adapters.llama_cpp.embed_utils import embed as jet_embed
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
+
+logger = logging.getLogger(__name__)
+
+# A change in these fields makes a video's topics outdated
+TOPIC_SOURCE_FIELDS = ("title", "genres", "details")
 
 
 class VideoManagementService:
@@ -149,6 +157,25 @@ class VideoManagementService:
                     merged[payload_key] = value
         return merged
 
+    @staticmethod
+    def _drop_stale_topics(
+        old: Dict[str, Any], merged: Dict[str, Any], video_id: str
+    ) -> None:
+        """Removes topic fields from merged if the text they came from changed."""
+
+        def normalize(value: Any) -> Any:
+            return sorted(value) if isinstance(value, list) else value or ""
+
+        changed = [
+            f
+            for f in TOPIC_SOURCE_FIELDS
+            if normalize(old.get(f)) != normalize(merged.get(f))
+        ]
+        if changed and any(f in merged for f in TOPIC_PAYLOAD_FIELDS):
+            for field in TOPIC_PAYLOAD_FIELDS:
+                merged.pop(field, None)
+            logger.info("[%s] cleared topics, changed: %s", video_id, changed)
+
     def ingest_videos(
         self, items: List[VideoIngestItem], upsert: bool = True
     ) -> Dict[str, int]:
@@ -205,6 +232,9 @@ class VideoManagementService:
                 if existing_point:
                     merged_payload = self._merge_payloads(
                         existing_point["payload"], item
+                    )
+                    self._drop_stale_topics(
+                        existing_point["payload"], merged_payload, item.video_id
                     )
                     point_id = existing_point["id"]
                     updated += 1
