@@ -1,3 +1,4 @@
+# Jet_Apps/web-extensions/smart-web-extensions/missav-extension/server_qdrant/app/routes/topics.py
 from typing import List
 
 from app.db import get_qdrant_client
@@ -10,7 +11,26 @@ router = APIRouter(prefix="/topics", tags=["Topics"])
 
 
 @router.get("/", response_model=List[Topic])
-def list_topics(
+def list_all_topics(
+    limit: int = Query(100, description="Max topics to return"),
+    offset: int = Query(0),
+    client: QdrantClient = Depends(get_qdrant_client),
+):
+    """List all topics across all codes."""
+    service = TopicSearchService(client)
+    # Note: scroll doesn't support offset easily, so we use a simple approach for now
+    # For production, consider using search_points with a dummy vector or just pagination via IDs
+    points, _ = service.client.scroll(
+        service.collection_name,
+        limit=limit,
+        offset=offset if offset > 0 else None,
+        with_payload=True,
+    )
+    return [p.payload for p in points]
+
+
+@router.get("/by_code", response_model=List[Topic])
+def list_topics_by_code(
     code: List[str] = Query(...), client: QdrantClient = Depends(get_qdrant_client)
 ):
     return TopicSearchService(client).list_topics(code)
