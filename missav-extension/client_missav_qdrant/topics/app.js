@@ -1,7 +1,6 @@
 const API = "http://localhost:8000";
 const PAGE = 24;
 const log = (tag, ...a) => console.log(`[topics:${tag}]`, ...a);
-
 async function api(path, body) {
   const t = performance.now();
   const res = await fetch(
@@ -22,7 +21,6 @@ async function api(path, body) {
   if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
   return res.json();
 }
-
 const DEFAULT_VF = () => ({
   query: "",
   sort: "topic_score",
@@ -31,7 +29,6 @@ const DEFAULT_VF = () => ({
   to: "",
   genres: [],
 });
-
 function app() {
   let listGen = 0,
     videoGen = 0; // drop stale responses
@@ -55,12 +52,18 @@ function app() {
     videoLoading: false,
     hover: null,
     vf: DEFAULT_VF(),
-
     async boot() {
       addEventListener("popstate", () => this.fromURL());
       addEventListener("keydown", (e) => e.key === "Escape" && this.close());
-      await this.loadAll();
-      await this.fromURL();
+      const p = new URLSearchParams(location.search);
+      const hasQuery = !!p.get("q");
+
+      if (hasQuery) {
+        await this.fromURL();
+      } else {
+        await this.loadAll();
+        await this.fromURL();
+      }
     },
     async guard(fn) {
       this.error = "";
@@ -149,7 +152,6 @@ function app() {
       };
       return [...rows].sort(by[this.sort]);
     },
-
     async open(topic, push = true) {
       this.topic = topic;
       this.words = [];
