@@ -340,19 +340,28 @@ class TopicSearchService:
     def get_global_topic_words(
         self,
         codes: Optional[List[str]] = None,
+        topic_ids: Optional[List[str]] = None,
         top_n: int = 100,
         query: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Aggregate top keywords across all topics with optional text filtering."""
+        """Aggregate top keywords across selected topics with optional text filtering."""
         # 1. Build filter
         must_conditions = []
+
         if codes:
             match = models.MatchAny(any=[c.lower() for c in codes])
             must_conditions.append(models.FieldCondition(key="code", match=match))
 
+        if topic_ids:
+            must_conditions.append(
+                models.FieldCondition(
+                    key="topic_id", match=models.MatchAny(any=topic_ids)
+                )
+            )
+
         search_filter = models.Filter(must=must_conditions) if must_conditions else None
 
-        # 2. Scroll through all topics
+        # 2. Scroll through selected topics
         offset = None
         all_keywords = {}
 
@@ -362,7 +371,7 @@ class TopicSearchService:
                 scroll_filter=search_filter,
                 limit=500,
                 offset=offset,
-                with_payload=["keywords", "code"],
+                with_payload=["keywords", "code", "topic_id"],
                 with_vectors=False,
             )
 
@@ -390,7 +399,7 @@ class TopicSearchService:
                             "avg_score": 0,
                             "occurrences": 0,
                             "scores_sum": 0,
-                            "_starts_with": False,  # Default
+                            "_starts_with": False,
                         }
 
                     # Update starts_with flag if it matches start
@@ -422,9 +431,7 @@ class TopicSearchService:
                 }
             )
 
-        # SORTING:
-        # 1. Prioritize words starting with the query (True > False)
-        # 2. Then sort by popularity (doc_count)
+        # SORTING: Prioritize starts-with, then popularity
         result_list.sort(key=lambda x: (not x["_starts_with"], -x["total_doc_count"]))
 
         # Clean up temporary field and limit

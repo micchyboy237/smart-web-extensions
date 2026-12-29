@@ -122,14 +122,19 @@ def get_topic_words(
 @router.get("/words", response_model=dict)
 def get_global_topic_words(
     codes: Optional[List[str]] = Query(None, description="Filter by specific codes"),
+    topic_ids: Optional[List[str]] = Query(
+        None, description="Filter by specific topic IDs"
+    ),
     top_n: int = Query(100, description="Number of top words to return"),
     query: Optional[str] = Query(None, description="Filter words by substring"),
     client: QdrantClient = Depends(get_qdrant_client),
 ):
-    """Get aggregated top keywords across all topics."""
+    """Get aggregated top keywords across selected topics."""
     service = TopicSearchService(client)
     try:
-        words = service.get_global_topic_words(codes=codes, top_n=top_n, query=query)
+        words = service.get_global_topic_words(
+            codes=codes, topic_ids=topic_ids, top_n=top_n, query=query
+        )
         return {"words": words, "total_unique_terms": len(words)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
