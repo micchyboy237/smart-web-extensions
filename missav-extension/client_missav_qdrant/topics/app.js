@@ -96,7 +96,7 @@ function app() {
     error: "",
     query: "",
 
-    // --- FIXED: Renamed to selectedCodes to avoid collision with getter ---
+    // Filter State
     selectedCodes: [],
     codeInput: "",
     codeSuggestions: [],
@@ -150,17 +150,14 @@ function app() {
     filtersOpen: false,
 
     async boot() {
-      // Watch videos for icons
       this.$watch("videos", () =>
         this.$nextTick(() => window.lucide?.createIcons()),
       );
 
-      // --- ADDED: Watch selectedCodes for icons ---
       this.$watch("selectedCodes", () =>
         this.$nextTick(() => window.lucide?.createIcons()),
       );
 
-      // Watch allGenres/codes for modal icons if needed
       this.$watch("genresModalOpen", () =>
         this.$nextTick(() => window.lucide?.createIcons()),
       );
@@ -188,13 +185,11 @@ function app() {
 
       this.autoplayAll = p.get("pv") === "true";
 
-      // Fetch facets on boot
       this.fetchFacets();
 
       if (!hasQuery) await this.loadAll();
       await this.fromURL();
 
-      // Initial icon render
       this.$nextTick(() => window.lucide?.createIcons());
     },
 
@@ -211,6 +206,7 @@ function app() {
     async loadAll() {
       this.loading = true;
       await this.guard(async () => {
+        // Use POST /topics/ with empty body to get all topics
         this.all = await api("/topics/", { limit: 10000 });
       });
       this.loading = false;
@@ -220,7 +216,7 @@ function app() {
       const p = new URLSearchParams(location.search);
       this.query = p.get("q") || "";
 
-      // --- FIXED: Hydrate selectedCodes ---
+      // Hydrate Codes
       const urlCodes = p.get("codes");
       this.selectedCodes = urlCodes ? urlCodes.split(",").filter(Boolean) : [];
       this.codeInput = "";
@@ -278,11 +274,8 @@ function app() {
     syncURL(push) {
       const p = new URLSearchParams();
       if (this.query) p.set("q", this.query);
-
-      // --- FIXED: Sync selectedCodes ---
       if (this.selectedCodes.length)
         p.set("codes", this.selectedCodes.join(","));
-
       if (this.autoplayAll) p.set("pv", "true");
 
       if (this.minSize > 0) p.set("min_size", this.minSize);
@@ -393,13 +386,10 @@ function app() {
       const input = this.codeInput.toLowerCase().trim();
       let filtered = this.allCodes;
 
-      // Filter by input
       if (input) {
         filtered = filtered.filter((c) => c.code.toLowerCase().includes(input));
       }
 
-      // Remove already selected codes
-      // --- FIXED: Use selectedCodes ---
       filtered = filtered.filter((c) => !this.selectedCodes.includes(c.code));
 
       this.codeSuggestions = filtered.slice(0, 10);
@@ -415,7 +405,6 @@ function app() {
     },
 
     addCode(codeObj) {
-      // --- FIXED: Use selectedCodes ---
       if (!this.selectedCodes.includes(codeObj.code)) {
         this.selectedCodes.push(codeObj.code);
       }
@@ -427,7 +416,6 @@ function app() {
     },
 
     removeCode(code) {
-      // --- FIXED: Use selectedCodes ---
       this.selectedCodes = this.selectedCodes.filter((c) => c !== code);
       this.syncURL();
       this.search();
@@ -450,7 +438,6 @@ function app() {
           e.preventDefault();
           this.addCode(this.codeSuggestions[this.highlightedCodeIndex]);
         } else if (this.codeInput.trim()) {
-          // Allow adding exact match if typed manually
           const exact = this.allCodes.find(
             (c) => c.code.toLowerCase() === this.codeInput.toLowerCase(),
           );
@@ -470,33 +457,35 @@ function app() {
 
       this.showSuggestions = false;
 
-      // --- FIXED: Check selectedCodes ---
+      // Allow searching with just codes or just query
       if (!query && this.selectedCodes.length === 0) {
+        // If no filters, reload all
+        if (!this.results) return;
         this.results = null;
         this.loading = false;
         return;
       }
+
       this.loading = true;
       await this.guard(async () => {
-        const res = await api("/topics/search", {
-          query,
-          // --- FIXED: Send selectedCodes ---
-          codes: this.selectedCodes.length > 0 ? this.selectedCodes : null,
-          min_size: Number(this.minSize) || null,
+        // Use unified /topics/ endpoint
+        const res = await api("/topics/", {
+          query: query || undefined,
+          codes: this.selectedCodes.length > 0 ? this.selectedCodes : undefined,
+          min_size: Number(this.minSize) || undefined,
           limit: 100,
           weight_dense: 1 - this.balance,
           weight_sparse: Number(this.balance),
           mmr:
             this.diversity > 0
               ? { enabled: true, diversity: Number(this.diversity) }
-              : null,
+              : undefined,
         });
         if (gen === listGen) this.results = res;
       });
       if (gen === listGen) this.loading = false;
     },
 
-    // Getter for autocomplete source (unchanged)
     get codes() {
       const m = {};
       this.all.forEach((t) => (m[t.code] = (m[t.code] || 0) + 1));
@@ -508,7 +497,6 @@ function app() {
     get list() {
       const rows = (this.results ?? this.all).filter(
         (t) =>
-          // --- FIXED: Filter by selectedCodes ---
           (this.selectedCodes.length === 0 ||
             this.selectedCodes.includes(t.code)) &&
           t.size >= this.minSize,
@@ -520,11 +508,6 @@ function app() {
         code: (a, b) => a.code.localeCompare(b.code) || b.size - a.size,
       };
       return [...rows].sort(by[this.sort]);
-    },
-
-    setCode(value) {
-      this.code = this.codeText = value.trim().toLowerCase();
-      this.search();
     },
 
     async open(topic, push = true, fromURL = false) {
@@ -558,7 +541,7 @@ function app() {
       this.topic = this.hover = null;
       this.genresModalOpen = this.weightsOpen = false;
       document.body.style.overflow = "";
-      this.syncURL(true); // drops modal params from the URL
+      this.syncURL(true);
     },
 
     get bars() {
@@ -570,6 +553,18 @@ function app() {
           }));
       const max = Math.max(...rows.map((r) => r.value), 0) || 1;
       return rows.map((r) => ({ ...r, pct: (r.value / max) * 100 }));
+    },
+
+    // Helper to determine keyword importance class based on reversed thresholds
+    getKeywordClass(kw) {
+      // Use score if available (from modal/topic view), otherwise importance (from words endpoint)
+      const val = kw.score ?? kw.importance ?? 0;
+
+      // Reversed Thresholds: High Score = Green (Critical)
+      if (val > 0.85) return "kw-critical"; // Green
+      if (val > 0.6) return "kw-high"; // Yellow
+      if (val > 0.3) return "kw-medium"; // Orange
+      return "kw-low"; // Red
     },
 
     get sortedAllCodes() {
@@ -657,7 +652,6 @@ function app() {
 
     async fetchFacets() {
       try {
-        // Fetch Codes
         const codesRes = await fetch(
           `${API}/facets/code?limit=50000&exact=true`,
         );
@@ -668,7 +662,6 @@ function app() {
             .filter((c) => c.count >= 10);
         }
 
-        // Fetch Genres
         const genresRes = await fetch(
           `${API}/facets/genres?limit=1000&exact=false`,
         );

@@ -32,3 +32,87 @@
   outline: 2px solid #5a9cff;
   outline-offset: 2px;
 }
+
+/* Keyword Row Styles */
+.keyword-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.5rem;
+  border-radius: 0.5rem;
+  background: rgba(15, 18, 24, 0.4); /* ink-900/40 */
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  transition: all 0.2s ease;
+}
+
+.keyword-row:hover {
+  background: rgba(15, 18, 24, 0.8);
+  border-color: rgba(255, 255, 255, 0.1);
+  transform: translateX(2px);
+}
+
+.keyword-term {
+  font-weight: 600;
+  font-size: 0.85rem;
+  min-width: 100px;
+  text-align: right;
+}
+
+.keyword-bar-container {
+  flex: 1;
+  height: 6px;
+  background: #1d2430; /* ink-700 */
+  border-radius: 3px;
+  overflow: hidden;
+  position: relative;
+}
+
+.keyword-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.keyword-stats {
+  font-size: 0.7rem;
+  font-family: monospace;
+  opacity: 0.7;
+  min-width: 60px;
+  text-align: right;
+}
+
+/* REVERSED Gradient Colors: High=Green, Low=Red */
+
+/* Critical / Highest Importance -> Green */
+.kw-critical .keyword-term {
+  color: #34d399;
+} /* emerald-400 */
+.kw-critical .keyword-bar-fill {
+  background: linear-gradient(90deg, #059669, #34d399);
+  box-shadow: 0 0 8px -2px rgba(52, 211, 153, 0.4);
+}
+
+/* High Importance -> Yellow/Gold */
+.kw-high .keyword-term {
+  color: #fbbf24;
+} /* amber-400 */
+.kw-high .keyword-bar-fill {
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+}
+
+/* Medium Importance -> Orange */
+.kw-medium .keyword-term {
+  color: #fb923c;
+} /* orange-400 */
+.kw-medium .keyword-bar-fill {
+  background: linear-gradient(90deg, #ea580c, #fb923c);
+}
+
+/* Low Importance -> Red/Rose */
+.kw-low .keyword-term {
+  color: #fb7185;
+} /* rose-400 */
+.kw-low .keyword-bar-fill {
+  background: linear-gradient(90deg, #e11d48, #fb7185);
+}
