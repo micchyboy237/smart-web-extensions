@@ -21,6 +21,7 @@ const DEFAULT_WEIGHTS = () => ({
 });
 const DIVERSITY_LEVELS = { off: 0, low: 0.25, medium: 0.5, high: 0.8 };
 const log = (tag, ...a) => console.log(`[topics:${tag}]`, ...a);
+
 async function api(path, body) {
   const t = performance.now();
   const res = await fetch(
@@ -41,6 +42,7 @@ async function api(path, body) {
   if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
   return res.json();
 }
+
 const DEFAULT_VF = () => ({
   query: "",
   searchMode: "hybrid",
@@ -52,11 +54,13 @@ const DEFAULT_VF = () => ({
   genres: [],
   genresMode: "all",
 });
+
 // Preview Logic Helpers (Mirrored from videos/app.js)
 const playing = new Map(); // key -> <video> currently loaded
 const visible = new Set(); // keys of fully visible cards
 let viewportObserver = null;
 let settleTimer = null;
+
 function startVideo(key, el) {
   if (!el.getAttribute("src")) {
     if (!el.dataset.src) return;
@@ -66,19 +70,26 @@ function startVideo(key, el) {
   playing.set(key, el);
   if (el.paused) el.play()?.catch(() => {});
 }
+
 function releaseVideo(key, el) {
   el.pause();
   el.removeAttribute("src");
   el.load(); // aborts the download and frees the buffer
   playing.delete(key);
 }
+
 function resetVisibility() {
   clearTimeout(settleTimer);
   visible.clear();
 }
+
 function app() {
   let listGen = 0,
     videoGen = 0; // drop stale responses
+
+  // Debounce timer for autocomplete
+  let debounceTimer = null;
+
   return {
     all: [],
     results: null,
@@ -98,45 +109,66 @@ function app() {
     videoLoading: false,
     hover: null,
     vf: DEFAULT_VF(),
+
+    // Autocomplete State
+    suggestions: [],
+    showSuggestions: false,
+    highlightedIndex: -1,
+
     // /search pagination state (no server-side total; use next_offset)
     vNextOffset: null,
     vExhausted: false,
+
     // Genres facet state
     allGenres: [],
     genresModalOpen: false,
     genreSearchQuery: "",
     genreSortBy: "count",
     genreSortOrder: "desc",
+
     // Weights modal state
     weightsOpen: false,
+
     // Play Visible State
     autoplayAll: false,
     autoPreviews: [],
     pageHidden: document.hidden,
+
+    // Sidebar filter state
+    filtersOpen: false, // For mobile toggle
+
     async boot() {
       // Turn <i data-lucide> into SVG each time video cards are rendered
       this.$watch("videos", () =>
         this.$nextTick(() => window.lucide?.createIcons()),
       );
+
       addEventListener("popstate", () => this.fromURL());
       addEventListener("keydown", (e) => {
         if (e.key !== "Escape") return;
         if (this.genresModalOpen) this.genresModalOpen = false;
         else if (this.weightsOpen) this.weightsOpen = false;
-        else this.close();
+        else if (this.showSuggestions) {
+          this.showSuggestions = false;
+        } else this.close();
       });
+
       // Visibility Change Listener
       document.addEventListener("visibilitychange", () => {
         this.pageHidden = document.hidden;
       });
+
       const p = new URLSearchParams(location.search);
       const hasQuery = !!p.get("q");
+
       // Hydrate autoplay state from URL if present
       this.autoplayAll = p.get("pv") === "true";
+
       this.fetchGenres();
       if (!hasQuery) await this.loadAll();
       await this.fromURL();
     },
+
     async guard(fn) {
       this.error = "";
       try {
@@ -146,6 +178,7 @@ function app() {
         this.error = e.message;
       }
     },
+
     // The server's scroll offset is a point ID, so load once and page here.
     async loadAll() {
       this.loading = true;
@@ -154,12 +187,23 @@ function app() {
       });
       this.loading = false;
     },
+
     async fromURL() {
       const p = new URLSearchParams(location.search);
       this.query = p.get("q") || "";
       this.code = this.codeText = p.get("code") || "";
+
+      // Hydrate other filters from URL if they exist (for sidebar persistence)
+      this.minSize = Number(p.get("min_size")) || 0;
+      this.sort = p.get("sort") || "size";
+      this.balance = Number(p.get("balance")) ?? 0.5;
+      const divUrl = p.get("diversity");
+      if (divUrl && divUrl in DIVERSITY_LEVELS)
+        this.diversity = DIVERSITY_LEVELS[divUrl];
+
       // Hydrate autoplay
       this.autoplayAll = p.get("pv") === "true";
+
       await this.search(false);
       const t = this.all.find((x) => x.topic_id === p.get("topic"));
       if (t) {
@@ -170,6 +214,7 @@ function app() {
         this.topic = null;
       }
     },
+
     hydrateVfFromURL(p) {
       const vf = DEFAULT_VF();
       vf.query = p.get("vq") || "";
@@ -200,11 +245,22 @@ function app() {
       }
       this.vf = vf;
     },
+
     syncURL(push) {
       const p = new URLSearchParams();
       if (this.query) p.set("q", this.query);
       if (this.code) p.set("code", this.code);
       if (this.autoplayAll) p.set("pv", "true");
+
+      // Persist sidebar filters
+      if (this.minSize > 0) p.set("min_size", this.minSize);
+      if (this.sort !== "size") p.set("sort", this.sort);
+      if (this.balance !== 0.5) p.set("balance", this.balance);
+      const divKey = Object.keys(DIVERSITY_LEVELS).find(
+        (k) => DIVERSITY_LEVELS[k] === Number(this.diversity),
+      );
+      if (this.diversity > 0 && divKey) p.set("diversity", divKey);
+
       // Persist modal state so the URL reopens the modal with filters
       if (this.topic) {
         p.set("topic", this.topic.topic_id);
@@ -215,10 +271,10 @@ function app() {
         if (this.vf.completion !== "all") p.set("vcf", this.vf.completion);
         if (this.vf.from) p.set("vfrom", this.vf.from);
         if (this.vf.to) p.set("vto", this.vf.to);
-        const divKey = Object.keys(DIVERSITY_LEVELS).find(
+        const divKeyModal = Object.keys(DIVERSITY_LEVELS).find(
           (k) => DIVERSITY_LEVELS[k] === Number(this.vf.diversity),
         );
-        if (this.vf.diversity > 0 && divKey) p.set("vdiv", divKey);
+        if (this.vf.diversity > 0 && divKeyModal) p.set("vdiv", divKeyModal);
         const defaultWeights = DEFAULT_WEIGHTS();
         if (
           JSON.stringify(this.vf.weights) !== JSON.stringify(defaultWeights)
@@ -232,11 +288,72 @@ function app() {
         `${location.pathname}?${p}`,
       );
     },
+
+    // --- Autocomplete Logic ---
+    async fetchSuggestions(query) {
+      if (!query || query.trim().length < 2) {
+        this.suggestions = [];
+        this.showSuggestions = false;
+        return;
+      }
+      try {
+        // Using GET /topics/words?queries=... for autocomplete
+        const res = await fetch(
+          `${API}/topics/words?queries=${encodeURIComponent(query)}&top_n=8`,
+        );
+        if (!res.ok) throw new Error("Failed to fetch suggestions");
+        const data = await res.json();
+        this.suggestions = data.words.map((w) => w.term);
+        this.showSuggestions = this.suggestions.length > 0;
+        this.highlightedIndex = -1;
+      } catch (e) {
+        console.error("Autocomplete error", e);
+        this.suggestions = [];
+        this.showSuggestions = false;
+      }
+    },
+
+    onQueryInput() {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        this.fetchSuggestions(this.query);
+      }, 300);
+    },
+
+    selectSuggestion(term) {
+      this.query = term;
+      this.showSuggestions = false;
+      this.search();
+    },
+
+    handleKeydown(e) {
+      if (!this.showSuggestions) return;
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        this.highlightedIndex =
+          (this.highlightedIndex + 1) % this.suggestions.length;
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        this.highlightedIndex =
+          (this.highlightedIndex - 1 + this.suggestions.length) %
+          this.suggestions.length;
+      } else if (e.key === "Enter") {
+        if (this.highlightedIndex >= 0) {
+          e.preventDefault();
+          this.selectSuggestion(this.suggestions[this.highlightedIndex]);
+        }
+      }
+    },
+
     async search(push = true) {
       const gen = ++listGen;
       const query = this.query.trim();
       this.shown = PAGE;
       if (push) this.syncURL(true);
+
+      this.showSuggestions = false; // Hide suggestions on search
+
       if (!query) {
         this.results = null;
         this.loading = false;
@@ -260,6 +377,7 @@ function app() {
       });
       if (gen === listGen) this.loading = false;
     },
+
     get codes() {
       const m = {};
       this.all.forEach((t) => (m[t.code] = (m[t.code] || 0) + 1));
@@ -267,10 +385,12 @@ function app() {
         .sort()
         .map((code) => ({ code, count: m[code] }));
     },
+
     setCode(value) {
       this.code = this.codeText = value.trim().toLowerCase();
       this.search();
     },
+
     get list() {
       const rows = (this.results ?? this.all).filter(
         (t) => (!this.code || t.code === this.code) && t.size >= this.minSize,
@@ -283,6 +403,7 @@ function app() {
       };
       return [...rows].sort(by[this.sort]);
     },
+
     async open(topic, push = true, fromURL = false) {
       this.topic = topic;
       this.words = [];
@@ -306,6 +427,7 @@ function app() {
         log("words", "no saved model, using keywords", e.message);
       }
     },
+
     close() {
       if (!this.topic) return;
       videoGen++;
@@ -315,6 +437,7 @@ function app() {
       document.body.style.overflow = "";
       this.syncURL(true); // drops modal params from the URL
     },
+
     get bars() {
       const rows = this.words.length
         ? this.words.map((w) => ({ term: w.word, value: w.importance }))
@@ -325,6 +448,7 @@ function app() {
       const max = Math.max(...rows.map((r) => r.value), 0) || 1;
       return rows.map((r) => ({ ...r, pct: (r.value / max) * 100 }));
     },
+
     // ── Video loading ──
     // Single path: POST /search/ with a topic_ids filter. The query may be
     // empty (the server still returns the topic's videos, relevance-ranked).
@@ -374,18 +498,21 @@ function app() {
       });
       if (gen === videoGen) this.videoLoading = false;
     },
+
     toggleGenre(g) {
       const i = this.vf.genres.indexOf(g);
       i < 0 ? this.vf.genres.push(g) : this.vf.genres.splice(i, 1);
       this.syncURL();
       this.loadVideos(true);
     },
+
     resetVf() {
       this.vf = DEFAULT_VF();
       this.vf.query = this.query.trim();
       this.syncURL();
       this.loadVideos(true);
     },
+
     // ── Genres facet ──
     async fetchGenres() {
       try {
@@ -399,6 +526,7 @@ function app() {
         log("genres", e.message);
       }
     },
+
     get sortedAllGenres() {
       let genres = [...this.allGenres];
       if (this.genreSearchQuery) {
@@ -412,6 +540,7 @@ function app() {
       genres.sort((a, b) => b.count - a.count);
       return this.genreSortOrder === "asc" ? genres.reverse() : genres;
     },
+
     toggleGenreSort(by) {
       if (this.genreSortBy === by)
         this.genreSortOrder = this.genreSortOrder === "asc" ? "desc" : "asc";
@@ -420,15 +549,18 @@ function app() {
         this.genreSortOrder = by === "count" ? "desc" : "asc";
       }
     },
+
     // ── Vector weights ──
     applyWeights() {
       this.weightsOpen = false;
       this.syncURL();
       this.loadVideos(true);
     },
+
     resetWeights() {
       this.vf.weights = DEFAULT_WEIGHTS();
     },
+
     // --- Preview / Autoplay Logic ---
     _activeKeys() {
       // If modal is closed or page hidden, no previews active
@@ -438,12 +570,14 @@ function app() {
       if (this.hover) keys.add(`topic-${this.topic.topic_id}-${this.hover}`);
       return keys;
     },
+
     isPreviewActive(v) {
       return (
         !!v.preview &&
         this._activeKeys().has(`topic-${this.topic?.topic_id}-${v.id}`)
       );
     },
+
     syncPreviews() {
       const wanted = this._activeKeys();
       this.$nextTick(() => {
@@ -458,12 +592,14 @@ function app() {
         }
       });
     },
+
     toggleAutoplayAll() {
       this.autoplayAll = !this.autoplayAll;
       this.syncURL(true); // Save state to URL
       this.autoPreviews = [];
       this.observeCards();
     },
+
     observeCards() {
       viewportObserver?.disconnect();
       viewportObserver = null;
@@ -496,6 +632,7 @@ function app() {
           .forEach((card) => viewportObserver?.observe(card));
       });
     },
+
     clearPreviews() {
       resetVisibility();
       this.autoPreviews = [];
@@ -504,6 +641,7 @@ function app() {
         releaseVideo(key, el);
       }
     },
+
     previewError(key) {
       visible.delete(key);
       this.autoPreviews = this.autoPreviews.filter((k) => k !== key);

@@ -52,120 +52,220 @@
         @submit.prevent="search()"
       >
         <a href="../videos/" class="font-extrabold">MissAV.Topics</a>
-        <input
-          type="search"
-          x-model="query"
-          placeholder="Describe a topic..."
-          class="field min-w-0 flex-1"
-        />
+
+        <!-- Search Input with Autocomplete -->
+        <div class="relative flex-1 min-w-[200px]">
+          <input
+            type="search"
+            x-model="query"
+            @input="onQueryInput()"
+            @keydown="handleKeydown($event)"
+            @focus="if(query.trim().length >= 2) fetchSuggestions(query)"
+            @blur="setTimeout(() => showSuggestions = false, 200)"
+            placeholder="Describe a topic..."
+            class="field w-full"
+          />
+          <!-- Autocomplete Dropdown -->
+          <div
+            x-show="showSuggestions"
+            class="absolute top-full left-0 right-0 mt-1 bg-ink-800 border border-white/10 rounded-lg shadow-xl z-50 max-h-60 overflow-y-auto"
+            style="display: none"
+          >
+            <template x-for="(s, index) in suggestions" :key="s">
+              <div
+                @click="selectSuggestion(s)"
+                @mouseenter="highlightedIndex = index"
+                :class="index === highlightedIndex ? 'bg-white/10' : ''"
+                class="px-4 py-2 cursor-pointer text-sm text-slate-300 hover:text-white"
+                x-text="s"
+              ></div>
+            </template>
+          </div>
+        </div>
+
         <button
           class="rounded-lg bg-accent-500 px-4 py-2 text-sm font-semibold text-ink-950"
         >
           Search
         </button>
+
+        <!-- Mobile Filter Toggle -->
+        <button
+          @click="filtersOpen = !filtersOpen"
+          class="lg:hidden rounded-lg border border-white/10 p-2 text-slate-300"
+        >
+          <i data-lucide="sliders-horizontal" class="h-5 w-5"></i>
+        </button>
       </form>
     </header>
-    <main class="relative z-10 mx-auto max-w-[1600px] px-4 py-5">
-      <div
-        class="mb-4 flex flex-wrap items-center gap-3 text-xs text-slate-400"
+
+    <main class="relative z-10 mx-auto flex max-w-[1600px] gap-6 px-4 py-5">
+      <!-- Sidebar Filters -->
+      <aside
+        :class="filtersOpen ? 'fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:static lg:z-auto lg:block lg:bg-transparent lg:backdrop-blur-none' : 'hidden lg:block'"
+        class="w-full shrink-0 lg:w-64"
       >
-        <input
-          list="codes"
-          x-model="codeText"
-          @change="setCode(codeText)"
-          placeholder="All codes"
-          class="field w-32"
-        />
-        <datalist id="codes">
-          <template x-for="c in codes" :key="c.code"
-            ><option :value="c.code" x-text="`${c.count} topics`"></option
-          ></template>
-        </datalist>
-        <label
-          >Min videos
-          <input
-            type="number"
-            min="0"
-            x-model.number="minSize"
-            @change="search()"
-            class="field w-20"
-        /></label>
-        <label x-show="!results"
-          >Sort
-          <select x-model="sort" class="field">
-            <option value="size">Most videos</option>
-            <option value="label">Name</option>
-            <option value="code">Code</option>
-          </select>
-        </label>
-        <label
-          >Meaning ↔ keyword
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.1"
-            x-model.number="balance"
-            @change="search()"
-        /></label>
-        <label
-          >Variety
-          <select x-model.number="diversity" @change="search()" class="field">
-            <option value="0">Off</option>
-            <option value="0.25">Low</option>
-            <option value="0.5">Medium</option>
-            <option value="0.8">High</option>
-          </select>
-        </label>
-        <span x-text="loading ? 'Loading…' : `${list.length} topics`"></span>
-      </div>
-      <p
-        x-show="error"
-        class="mb-4 rounded-lg bg-rose-950 p-3 text-sm text-rose-200"
-        x-text="error"
-      ></p>
-      <p
-        x-show="!loading && !error && !list.length"
-        class="py-20 text-center text-slate-500"
-      >
-        No topics found. Clear the search or filters.
-      </p>
-      <div class="grid-cards">
-        <template x-for="t in list.slice(0, shown)" :key="t.topic_id">
-          <button
-            @click="open(t)"
-            class="rounded-2xl border border-white/5 bg-ink-900 p-4 text-left hover:border-accent-500/40"
-          >
-            <div class="flex justify-between text-xs text-slate-500">
+        <div
+          class="h-full w-full max-w-sm overflow-y-auto border-l border-white/10 bg-ink-900 p-5 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:rounded-2xl lg:border"
+        >
+          <div class="mb-4 flex items-center justify-between">
+            <h2
+              class="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-400"
+            >
+              <i data-lucide="sliders-horizontal" class="h-4 w-4"></i> Filters
+            </h2>
+            <button
+              @click="filtersOpen = false"
+              class="rounded-lg p-1 text-slate-500 hover:bg-white/5 lg:hidden"
+            >
+              <i data-lucide="x" class="h-5 w-5"></i>
+            </button>
+          </div>
+
+          <!-- Code Filter -->
+          <label class="mb-4 block">
+            <span class="mb-1.5 block text-xs font-medium text-slate-500"
+              >Series Code</span
+            >
+            <input
+              list="codes"
+              x-model="codeText"
+              @change="setCode(codeText)"
+              placeholder="All codes"
+              class="field w-full"
+            />
+            <datalist id="codes">
+              <template x-for="c in codes" :key="c.code"
+                ><option :value="c.code" x-text="`${c.count} topics`"></option
+              ></template>
+            </datalist>
+          </label>
+
+          <!-- Min Size -->
+          <label class="mb-4 block">
+            <span class="mb-1.5 block text-xs font-medium text-slate-500"
+              >Min Videos</span
+            >
+            <input
+              type="number"
+              min="0"
+              x-model.number="minSize"
+              @change="search()"
+              class="field w-full"
+            />
+          </label>
+
+          <!-- Sort -->
+          <label class="mb-4 block" x-show="!results">
+            <span class="mb-1.5 block text-xs font-medium text-slate-500"
+              >Sort By</span
+            >
+            <select x-model="sort" @change="search()" class="field w-full">
+              <option value="size">Most videos</option>
+              <option value="label">Name</option>
+              <option value="code">Code</option>
+            </select>
+          </label>
+
+          <!-- Balance -->
+          <label class="mb-4 block">
+            <div class="flex justify-between mb-1.5">
+              <span class="text-xs font-medium text-slate-500"
+                >Meaning ↔ Keyword</span
+              >
               <span
-                class="rounded bg-ink-700 px-2 py-0.5 text-accent-400"
-                x-text="t.code"
-              ></span>
-              <span
-                x-text="`${t.size} videos` + (results ? `, score ${t.score.toFixed(2)}` : '')"
+                class="text-xs text-accent-400"
+                x-text="balance.toFixed(1)"
               ></span>
             </div>
-            <h2 class="mt-2 font-bold" x-text="t.label"></h2>
-            <div class="mt-2 flex flex-wrap gap-1">
-              <template x-for="k in t.keywords.slice(0, 6)" :key="k.term">
-                <span class="chip" x-text="k.term"></span>
-              </template>
-            </div>
-            <p
-              class="mt-3 truncate text-xs text-slate-500"
-              x-text="t.representatives[0]?.title"
-            ></p>
-          </button>
-        </template>
-      </div>
-      <button
-        x-show="list.length > shown"
-        @click="shown += PAGE"
-        class="field mx-auto mt-6 block"
-      >
-        Show more topics
-      </button>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.1"
+              x-model.number="balance"
+              @change="search()"
+              class="w-full h-2 bg-ink-700 rounded-lg appearance-none cursor-pointer"
+            />
+          </label>
+
+          <!-- Diversity -->
+          <label class="mb-4 block">
+            <span class="mb-1.5 block text-xs font-medium text-slate-500"
+              >Variety (MMR)</span
+            >
+            <select
+              x-model.number="diversity"
+              @change="search()"
+              class="field w-full"
+            >
+              <option value="0">Off</option>
+              <option value="0.25">Low</option>
+              <option value="0.5">Medium</option>
+              <option value="0.8">High</option>
+            </select>
+          </label>
+
+          <div class="mt-6 pt-4 border-t border-white/5">
+            <span
+              class="text-xs text-slate-500"
+              x-text="loading ? 'Loading…' : `${list.length} topics found`"
+            ></span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Content Area -->
+      <section class="min-w-0 flex-1">
+        <p
+          x-show="error"
+          class="mb-4 rounded-lg bg-rose-950 p-3 text-sm text-rose-200"
+          x-text="error"
+        ></p>
+        <p
+          x-show="!loading && !error && !list.length"
+          class="py-20 text-center text-slate-500"
+        >
+          No topics found. Clear the search or filters.
+        </p>
+        <div class="grid-cards">
+          <template x-for="t in list.slice(0, shown)" :key="t.topic_id">
+            <button
+              @click="open(t)"
+              class="rounded-2xl border border-white/5 bg-ink-900 p-4 text-left hover:border-accent-500/40 transition-all duration-200"
+            >
+              <div class="flex justify-between text-xs text-slate-500">
+                <span
+                  class="rounded bg-ink-700 px-2 py-0.5 text-accent-400"
+                  x-text="t.code"
+                ></span>
+                <span
+                  x-text="`${t.size} videos` + (results ? `, score ${t.score.toFixed(2)}` : '')"
+                ></span>
+              </div>
+              <h2 class="mt-2 font-bold" x-text="t.label"></h2>
+              <div class="mt-2 flex flex-wrap gap-1">
+                <template x-for="k in t.keywords.slice(0, 6)" :key="k.term">
+                  <span class="chip" x-text="k.term"></span>
+                </template>
+              </div>
+              <p
+                class="mt-3 truncate text-xs text-slate-500"
+                x-text="t.representatives[0]?.title"
+              ></p>
+            </button>
+          </template>
+        </div>
+        <button
+          x-show="list.length > shown"
+          @click="shown += PAGE"
+          class="field mx-auto mt-6 block"
+        >
+          Show more topics
+        </button>
+      </section>
     </main>
+
     <!-- Selected topic modal -->
     <div
       x-show="topic"
@@ -474,19 +574,20 @@
           No videos match these filters.
         </p>
         <button
-          x-show="videoLoading || !noMoreVideos"
+          x-show="videoLoading || !vExhausted"
           :disabled="videoLoading"
           @click="loadVideos(false)"
           class="field mx-auto mt-4 block"
           x-text="videoLoading ? 'Loading…' : 'Load more videos'"
         ></button>
         <p
-          x-show="noMoreVideos && videos.length"
+          x-show="vExhausted && videos.length"
           class="mt-2 text-center text-xs text-slate-600"
-          x-text="total != null ? `— all ${total} videos loaded —` : '— end of results —'"
+          x-text="'— end of results —'"
         ></p>
       </section>
     </div>
+
     <!-- ─── Genres modal ─── -->
     <div
       x-show="genresModalOpen"
@@ -582,6 +683,7 @@
         </div>
       </div>
     </div>
+
     <!-- ─── Vector weights modal (query mode) ─── -->
     <div
       x-show="weightsOpen"
