@@ -18,6 +18,7 @@
                 600: "#293241",
               },
               accent: { 400: "#7db4ff", 500: "#5a9cff" },
+              violet: { 500: "#a78bfa" },
             },
             fontFamily: { sans: ["Inter", "system-ui", "sans-serif"] },
           },
@@ -103,7 +104,7 @@
       <!-- Sidebar Filters -->
       <aside
         :class="filtersOpen ? 'fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:static lg:z-auto lg:block lg:bg-transparent lg:backdrop-blur-none' : 'hidden lg:block'"
-        class="w-full shrink-0 lg:w-64"
+        class="w-full shrink-0 lg:w-72"
       >
         <div
           class="h-full w-full max-w-sm overflow-y-auto border-l border-white/10 bg-ink-900 p-5 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:rounded-2xl lg:border"
@@ -122,23 +123,75 @@
             </button>
           </div>
 
-          <!-- Code Filter -->
-          <label class="mb-4 block">
+          <!-- Series Code Autocomplete -->
+          <label class="mb-4 block relative">
             <span class="mb-1.5 block text-xs font-medium text-slate-500"
               >Series Code</span
             >
-            <input
-              list="codes"
-              x-model="codeText"
-              @change="setCode(codeText)"
-              placeholder="All codes"
-              class="field w-full"
-            />
-            <datalist id="codes">
-              <template x-for="c in codes" :key="c.code"
-                ><option :value="c.code" x-text="`${c.count} topics`"></option
-              ></template>
-            </datalist>
+            <div class="relative">
+              <i
+                data-lucide="tag"
+                class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500"
+              ></i>
+              <input
+                x-model="codeInput"
+                @focus="onCodeInputFocus()"
+                @blur="onCodeInputBlur()"
+                @input="updateCodeSuggestions()"
+                @keydown="handleCodeKeydown($event)"
+                placeholder="Type to search..."
+                class="w-full rounded-lg border border-white/10 bg-ink-800 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-600 focus:border-accent-500/60 focus:outline-none"
+              />
+              <!-- Code Dropdown -->
+              <div
+                x-show="showCodeDropdown && codeSuggestions.length > 0"
+                class="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-white/10 bg-ink-800 shadow-xl"
+                style="display: none"
+              >
+                <template
+                  x-for="(codeObj, index) in codeSuggestions"
+                  :key="codeObj.code"
+                >
+                  <div
+                    @click="addCode(codeObj)"
+                    @mouseenter="highlightedCodeIndex = index"
+                    :class="index === highlightedCodeIndex ? 'bg-white/10' : ''"
+                    class="flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-white/5 text-sm"
+                  >
+                    <span
+                      class="font-mono text-accent-300"
+                      x-text="codeObj.code"
+                    ></span>
+                    <span
+                      class="text-xs text-slate-500"
+                      x-text="codeObj.count < 1000 ? codeObj.count : Math.floor(codeObj.count/1000)+'k'"
+                    ></span>
+                  </div>
+                </template>
+              </div>
+            </div>
+            <!-- Code Chips -->
+            <div class="flex flex-wrap gap-2 mt-2 mb-2">
+              <template x-for="code in selectedCodes" :key="code">
+                <span
+                  class="inline-flex items-center gap-1 rounded-full bg-violet-500/20 border border-violet-500/30 px-2 py-0.5 text-xs text-violet-200"
+                >
+                  <span x-text="code"></span>
+                  <button
+                    @click.stop="removeCode(code)"
+                    class="hover:text-white ml-1 focus:outline-none"
+                  >
+                    <i data-lucide="x" class="h-3 w-3"></i>
+                  </button>
+                </span>
+              </template>
+            </div>
+            <button
+              @click="codesModalOpen = true"
+              class="w-full text-xs text-accent-400 hover:text-accent-300 font-medium flex items-center justify-center gap-1 py-1 mb-4"
+            >
+              <i data-lucide="list" class="h-3 w-3"></i> Show All Codes
+            </button>
           </label>
 
           <!-- Min Size -->
@@ -675,6 +728,110 @@
                   <span
                     class="rounded-full bg-ink-950 px-1.5 py-0.5 text-[10px] text-slate-500"
                     x-text="g.count"
+                  ></span>
+                </button>
+              </template>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── Codes Modal ─── -->
+    <div
+      x-show="codesModalOpen"
+      x-cloak
+      class="fixed inset-0 z-[60] flex items-center justify-center p-4 modal-backdrop"
+      @click.self="codesModalOpen = false"
+      x-transition.opacity
+    >
+      <div
+        class="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-white/10 bg-ink-900 shadow-2xl"
+        x-transition.scale.origin.center
+      >
+        <div
+          class="flex items-center justify-between border-b border-white/10 p-4"
+        >
+          <h2 class="text-lg font-bold text-slate-100">All Series Codes</h2>
+          <button
+            @click="codesModalOpen = false"
+            class="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-slate-200"
+          >
+            <i data-lucide="x" class="h-5 w-5"></i>
+          </button>
+        </div>
+        <div class="p-4">
+          <!-- Selected Chips in Modal -->
+          <div
+            class="mb-4 flex flex-wrap gap-2"
+            x-show="selectedCodes.length > 0"
+          >
+            <template x-for="code in selectedCodes" :key="code">
+              <span
+                class="inline-flex items-center gap-1 rounded-full bg-violet-500/20 border border-violet-500/30 px-2 py-1 text-sm text-violet-200"
+              >
+                <span x-text="code"></span>
+                <button
+                  @click="removeCode(code)"
+                  class="hover:text-white ml-1 focus:outline-none"
+                >
+                  <i data-lucide="x" class="h-3 w-3"></i>
+                </button>
+              </span>
+            </template>
+          </div>
+          <!-- Search Input -->
+          <div class="mb-4 relative">
+            <i
+              data-lucide="search"
+              class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500"
+            ></i>
+            <input
+              x-model="codeSearchQuery"
+              type="text"
+              placeholder="Search codes..."
+              class="w-full rounded-lg border border-white/10 bg-ink-800 py-2 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-600 focus:border-accent-500/60 focus:outline-none"
+            />
+          </div>
+          <div class="mb-4 flex items-center gap-2">
+            <span class="text-xs text-slate-500">Sort by:</span>
+            <button
+              @click="toggleCodeSort('name')"
+              :class="codeSortBy === 'name' ? 'bg-accent-500 text-ink-950' : 'bg-ink-800 text-slate-400'"
+              class="rounded px-2 py-1 text-xs font-semibold transition"
+            >
+              Name
+            </button>
+            <button
+              @click="toggleCodeSort('count')"
+              :class="codeSortBy === 'count' ? 'bg-accent-500 text-ink-950' : 'bg-ink-800 text-slate-400'"
+              class="rounded px-2 py-1 text-xs font-semibold transition"
+            >
+              Count
+            </button>
+            <button
+              @click="codeSortOrder = codeSortOrder === 'asc' ? 'desc' : 'asc'"
+              class="ml-auto rounded bg-ink-800 p-1 text-slate-400 hover:text-slate-200"
+              :title="codeSortOrder === 'asc' ? 'Ascending' : 'Descending'"
+            >
+              <i
+                :data-lucide="codeSortOrder === 'asc' ? 'arrow-up' : 'arrow-down'"
+                class="h-4 w-4"
+              ></i>
+            </button>
+          </div>
+          <div class="max-h-[60vh] overflow-y-auto custom-scrollbar">
+            <div class="flex flex-wrap gap-2">
+              <template x-for="c in sortedAllCodes" :key="c.code">
+                <button
+                  @click="addCode(c)"
+                  :class="selectedCodes.includes(c.code) ? 'border-violet-500 bg-violet-500/15 text-violet-300' : 'border-white/10 bg-ink-800 text-slate-400 hover:border-white/20 hover:text-slate-200'"
+                  class="rounded-full border px-3 py-1.5 text-sm font-medium transition flex items-center gap-2"
+                >
+                  <span class="font-mono" x-text="c.code"></span>
+                  <span
+                    class="rounded-full bg-ink-950 px-1.5 py-0.5 text-[10px] text-slate-500"
+                    x-text="c.count < 1000 ? c.count : Math.floor(c.count/1000)+'k'"
                   ></span>
                 </button>
               </template>

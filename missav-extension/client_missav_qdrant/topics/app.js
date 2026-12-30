@@ -55,9 +55,9 @@ const DEFAULT_VF = () => ({
   genresMode: "all",
 });
 
-// Preview Logic Helpers (Mirrored from videos/app.js)
-const playing = new Map(); // key -> <video> currently loaded
-const visible = new Set(); // keys of fully visible cards
+// Preview Logic Helpers
+const playing = new Map();
+const visible = new Set();
 let viewportObserver = null;
 let settleTimer = null;
 
@@ -66,7 +66,7 @@ function startVideo(key, el) {
     if (!el.dataset.src) return;
     el.src = el.dataset.src;
   }
-  el.muted = true; // required for autoplay
+  el.muted = true;
   playing.set(key, el);
   if (el.paused) el.play()?.catch(() => {});
 }
@@ -74,7 +74,7 @@ function startVideo(key, el) {
 function releaseVideo(key, el) {
   el.pause();
   el.removeAttribute("src");
-  el.load(); // aborts the download and frees the buffer
+  el.load();
   playing.delete(key);
 }
 
@@ -85,9 +85,8 @@ function resetVisibility() {
 
 function app() {
   let listGen = 0,
-    videoGen = 0; // drop stale responses
+    videoGen = 0;
 
-  // Debounce timer for autocomplete
   let debounceTimer = null;
 
   return {
@@ -96,8 +95,14 @@ function app() {
     loading: false,
     error: "",
     query: "",
-    code: "",
-    codeText: "",
+
+    // --- FIXED: Renamed to selectedCodes to avoid collision with getter ---
+    selectedCodes: [],
+    codeInput: "",
+    codeSuggestions: [],
+    showCodeDropdown: false,
+    highlightedCodeIndex: -1,
+
     minSize: 0,
     sort: "size",
     balance: 0.5,
@@ -110,12 +115,12 @@ function app() {
     hover: null,
     vf: DEFAULT_VF(),
 
-    // Autocomplete State
+    // Autocomplete State for Main Search
     suggestions: [],
     showSuggestions: false,
     highlightedIndex: -1,
 
-    // /search pagination state (no server-side total; use next_offset)
+    // /search pagination state
     vNextOffset: null,
     vExhausted: false,
 
@@ -126,6 +131,13 @@ function app() {
     genreSortBy: "count",
     genreSortOrder: "desc",
 
+    // Codes Modal State
+    codesModalOpen: false,
+    codeSearchQuery: "",
+    codeSortBy: "count",
+    codeSortOrder: "desc",
+    allCodes: [],
+
     // Weights modal state
     weightsOpen: false,
 
@@ -135,11 +147,24 @@ function app() {
     pageHidden: document.hidden,
 
     // Sidebar filter state
-    filtersOpen: false, // For mobile toggle
+    filtersOpen: false,
 
     async boot() {
-      // Turn <i data-lucide> into SVG each time video cards are rendered
+      // Watch videos for icons
       this.$watch("videos", () =>
+        this.$nextTick(() => window.lucide?.createIcons()),
+      );
+
+      // --- ADDED: Watch selectedCodes for icons ---
+      this.$watch("selectedCodes", () =>
+        this.$nextTick(() => window.lucide?.createIcons()),
+      );
+
+      // Watch allGenres/codes for modal icons if needed
+      this.$watch("genresModalOpen", () =>
+        this.$nextTick(() => window.lucide?.createIcons()),
+      );
+      this.$watch("codesModalOpen", () =>
         this.$nextTick(() => window.lucide?.createIcons()),
       );
 
@@ -147,13 +172,13 @@ function app() {
       addEventListener("keydown", (e) => {
         if (e.key !== "Escape") return;
         if (this.genresModalOpen) this.genresModalOpen = false;
+        else if (this.codesModalOpen) this.codesModalOpen = false;
         else if (this.weightsOpen) this.weightsOpen = false;
         else if (this.showSuggestions) {
           this.showSuggestions = false;
         } else this.close();
       });
 
-      // Visibility Change Listener
       document.addEventListener("visibilitychange", () => {
         this.pageHidden = document.hidden;
       });
@@ -161,12 +186,16 @@ function app() {
       const p = new URLSearchParams(location.search);
       const hasQuery = !!p.get("q");
 
-      // Hydrate autoplay state from URL if present
       this.autoplayAll = p.get("pv") === "true";
 
-      this.fetchGenres();
+      // Fetch facets on boot
+      this.fetchFacets();
+
       if (!hasQuery) await this.loadAll();
       await this.fromURL();
+
+      // Initial icon render
+      this.$nextTick(() => window.lucide?.createIcons());
     },
 
     async guard(fn) {
@@ -179,7 +208,6 @@ function app() {
       }
     },
 
-    // The server's scroll offset is a point ID, so load once and page here.
     async loadAll() {
       this.loading = true;
       await this.guard(async () => {
@@ -191,9 +219,12 @@ function app() {
     async fromURL() {
       const p = new URLSearchParams(location.search);
       this.query = p.get("q") || "";
-      this.code = this.codeText = p.get("code") || "";
 
-      // Hydrate other filters from URL if they exist (for sidebar persistence)
+      // --- FIXED: Hydrate selectedCodes ---
+      const urlCodes = p.get("codes");
+      this.selectedCodes = urlCodes ? urlCodes.split(",").filter(Boolean) : [];
+      this.codeInput = "";
+
       this.minSize = Number(p.get("min_size")) || 0;
       this.sort = p.get("sort") || "size";
       this.balance = Number(p.get("balance")) ?? 0.5;
@@ -201,13 +232,11 @@ function app() {
       if (divUrl && divUrl in DIVERSITY_LEVELS)
         this.diversity = DIVERSITY_LEVELS[divUrl];
 
-      // Hydrate autoplay
       this.autoplayAll = p.get("pv") === "true";
 
       await this.search(false);
       const t = this.all.find((x) => x.topic_id === p.get("topic"));
       if (t) {
-        // Restore modal filters from URL before opening (no overwrite)
         this.hydrateVfFromURL(p);
         await this.open(t, false, true);
       } else {
@@ -249,10 +278,13 @@ function app() {
     syncURL(push) {
       const p = new URLSearchParams();
       if (this.query) p.set("q", this.query);
-      if (this.code) p.set("code", this.code);
+
+      // --- FIXED: Sync selectedCodes ---
+      if (this.selectedCodes.length)
+        p.set("codes", this.selectedCodes.join(","));
+
       if (this.autoplayAll) p.set("pv", "true");
 
-      // Persist sidebar filters
       if (this.minSize > 0) p.set("min_size", this.minSize);
       if (this.sort !== "size") p.set("sort", this.sort);
       if (this.balance !== 0.5) p.set("balance", this.balance);
@@ -261,7 +293,6 @@ function app() {
       );
       if (this.diversity > 0 && divKey) p.set("diversity", divKey);
 
-      // Persist modal state so the URL reopens the modal with filters
       if (this.topic) {
         p.set("topic", this.topic.topic_id);
         if (this.vf.query) p.set("vq", this.vf.query);
@@ -297,7 +328,6 @@ function app() {
         return;
       }
       try {
-        // Using GET /topics/words?queries=... for autocomplete
         const res = await fetch(
           `${API}/topics/words?queries=${encodeURIComponent(query)}&top_n=8`,
         );
@@ -346,15 +376,102 @@ function app() {
       }
     },
 
+    // --- Code Autocomplete Logic ---
+    onCodeInputFocus() {
+      this.showCodeDropdown = true;
+      this.updateCodeSuggestions();
+    },
+
+    onCodeInputBlur() {
+      setTimeout(() => {
+        this.showCodeDropdown = false;
+        this.highlightedCodeIndex = -1;
+      }, 200);
+    },
+
+    updateCodeSuggestions() {
+      const input = this.codeInput.toLowerCase().trim();
+      let filtered = this.allCodes;
+
+      // Filter by input
+      if (input) {
+        filtered = filtered.filter((c) => c.code.toLowerCase().includes(input));
+      }
+
+      // Remove already selected codes
+      // --- FIXED: Use selectedCodes ---
+      filtered = filtered.filter((c) => !this.selectedCodes.includes(c.code));
+
+      this.codeSuggestions = filtered.slice(0, 10);
+      if (this.codeSuggestions.length > 0) {
+        this.showCodeDropdown = true;
+        if (this.highlightedCodeIndex >= this.codeSuggestions.length) {
+          this.highlightedCodeIndex = this.codeSuggestions.length - 1;
+        }
+      } else {
+        this.showCodeDropdown = false;
+        this.highlightedCodeIndex = -1;
+      }
+    },
+
+    addCode(codeObj) {
+      // --- FIXED: Use selectedCodes ---
+      if (!this.selectedCodes.includes(codeObj.code)) {
+        this.selectedCodes.push(codeObj.code);
+      }
+      this.codeInput = "";
+      this.showCodeDropdown = false;
+      this.highlightedCodeIndex = -1;
+      this.syncURL();
+      this.search();
+    },
+
+    removeCode(code) {
+      // --- FIXED: Use selectedCodes ---
+      this.selectedCodes = this.selectedCodes.filter((c) => c !== code);
+      this.syncURL();
+      this.search();
+    },
+
+    handleCodeKeydown(e) {
+      if (!this.showCodeDropdown || this.codeSuggestions.length === 0) return;
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        this.highlightedCodeIndex =
+          (this.highlightedCodeIndex + 1) % this.codeSuggestions.length;
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        this.highlightedCodeIndex =
+          (this.highlightedCodeIndex - 1 + this.codeSuggestions.length) %
+          this.codeSuggestions.length;
+      } else if (e.key === "Enter") {
+        if (this.highlightedCodeIndex >= 0) {
+          e.preventDefault();
+          this.addCode(this.codeSuggestions[this.highlightedCodeIndex]);
+        } else if (this.codeInput.trim()) {
+          // Allow adding exact match if typed manually
+          const exact = this.allCodes.find(
+            (c) => c.code.toLowerCase() === this.codeInput.toLowerCase(),
+          );
+          if (exact) {
+            e.preventDefault();
+            this.addCode(exact);
+          }
+        }
+      }
+    },
+
     async search(push = true) {
       const gen = ++listGen;
       const query = this.query.trim();
       this.shown = PAGE;
       if (push) this.syncURL(true);
 
-      this.showSuggestions = false; // Hide suggestions on search
+      this.showSuggestions = false;
 
-      if (!query) {
+      // --- FIXED: Check selectedCodes ---
+      if (!query && this.selectedCodes.length === 0) {
         this.results = null;
         this.loading = false;
         return;
@@ -363,7 +480,8 @@ function app() {
       await this.guard(async () => {
         const res = await api("/topics/search", {
           query,
-          codes: this.code ? [this.code] : null,
+          // --- FIXED: Send selectedCodes ---
+          codes: this.selectedCodes.length > 0 ? this.selectedCodes : null,
           min_size: Number(this.minSize) || null,
           limit: 100,
           weight_dense: 1 - this.balance,
@@ -378,6 +496,7 @@ function app() {
       if (gen === listGen) this.loading = false;
     },
 
+    // Getter for autocomplete source (unchanged)
     get codes() {
       const m = {};
       this.all.forEach((t) => (m[t.code] = (m[t.code] || 0) + 1));
@@ -386,14 +505,13 @@ function app() {
         .map((code) => ({ code, count: m[code] }));
     },
 
-    setCode(value) {
-      this.code = this.codeText = value.trim().toLowerCase();
-      this.search();
-    },
-
     get list() {
       const rows = (this.results ?? this.all).filter(
-        (t) => (!this.code || t.code === this.code) && t.size >= this.minSize,
+        (t) =>
+          // --- FIXED: Filter by selectedCodes ---
+          (this.selectedCodes.length === 0 ||
+            this.selectedCodes.includes(t.code)) &&
+          t.size >= this.minSize,
       );
       if (this.results) return rows; // keep search ranking
       const by = {
@@ -402,6 +520,11 @@ function app() {
         code: (a, b) => a.code.localeCompare(b.code) || b.size - a.size,
       };
       return [...rows].sort(by[this.sort]);
+    },
+
+    setCode(value) {
+      this.code = this.codeText = value.trim().toLowerCase();
+      this.search();
     },
 
     async open(topic, push = true, fromURL = false) {
@@ -449,9 +572,29 @@ function app() {
       return rows.map((r) => ({ ...r, pct: (r.value / max) * 100 }));
     },
 
-    // ── Video loading ──
-    // Single path: POST /search/ with a topic_ids filter. The query may be
-    // empty (the server still returns the topic's videos, relevance-ranked).
+    get sortedAllCodes() {
+      let codes = [...this.allCodes];
+      if (this.codeSearchQuery) {
+        const q = this.codeSearchQuery.toLowerCase();
+        codes = codes.filter((c) => c.code.toLowerCase().includes(q));
+      }
+      if (this.codeSortBy === "name") {
+        codes.sort((a, b) => a.code.localeCompare(b.code));
+        return this.codeSortOrder === "desc" ? codes.reverse() : codes;
+      }
+      codes.sort((a, b) => b.count - a.count);
+      return this.codeSortOrder === "asc" ? codes.reverse() : codes;
+    },
+
+    toggleCodeSort(by) {
+      if (this.codeSortBy === by)
+        this.codeSortOrder = this.codeSortOrder === "asc" ? "desc" : "asc";
+      else {
+        this.codeSortBy = by;
+        this.codeSortOrder = by === "count" ? "desc" : "asc";
+      }
+    },
+
     async loadVideos(reset) {
       const gen = ++videoGen;
       if (reset) {
@@ -493,7 +636,6 @@ function app() {
         );
         this.vNextOffset = res.next_offset;
         this.vExhausted = res.next_offset == null;
-        // Observe new cards after data load
         this.$nextTick(() => this.observeCards());
       });
       if (gen === videoGen) this.videoLoading = false;
@@ -513,17 +655,30 @@ function app() {
       this.loadVideos(true);
     },
 
-    // ── Genres facet ──
-    async fetchGenres() {
+    async fetchFacets() {
       try {
-        const res = await fetch(`${API}/facets/genres?limit=1000&exact=false`);
-        if (!res.ok) throw new Error(res.statusText);
-        const data = await res.json();
-        this.allGenres = (data.hits || [])
+        // Fetch Codes
+        const codesRes = await fetch(
+          `${API}/facets/code?limit=50000&exact=true`,
+        );
+        if (codesRes.ok) {
+          const codesData = await codesRes.json();
+          this.allCodes = (codesData.hits || [])
+            .map((h) => ({ code: h.value, count: h.count }))
+            .filter((c) => c.count >= 10);
+        }
+
+        // Fetch Genres
+        const genresRes = await fetch(
+          `${API}/facets/genres?limit=1000&exact=false`,
+        );
+        if (!genresRes.ok) throw new Error(genresRes.statusText);
+        const genresData = await genresRes.json();
+        this.allGenres = (genresData.hits || [])
           .map((h) => ({ name: h.value, count: h.count }))
           .filter((g) => g.count >= 10);
       } catch (e) {
-        log("genres", e.message);
+        log("facets", e.message);
       }
     },
 
@@ -550,7 +705,6 @@ function app() {
       }
     },
 
-    // ── Vector weights ──
     applyWeights() {
       this.weightsOpen = false;
       this.syncURL();
@@ -561,11 +715,10 @@ function app() {
       this.vf.weights = DEFAULT_WEIGHTS();
     },
 
-    // --- Preview / Autoplay Logic ---
     _activeKeys() {
-      // If modal is closed or page hidden, no previews active
       if (!this.topic || this.pageHidden) return new Set();
-      if (this.genresModalOpen || this.weightsOpen) return new Set();
+      if (this.genresModalOpen || this.weightsOpen || this.codesModalOpen)
+        return new Set();
       const keys = new Set(this.autoplayAll ? this.autoPreviews : []);
       if (this.hover) keys.add(`topic-${this.topic.topic_id}-${this.hover}`);
       return keys;
@@ -581,11 +734,9 @@ function app() {
     syncPreviews() {
       const wanted = this._activeKeys();
       this.$nextTick(() => {
-        // Release videos that are no longer wanted
         for (const [key, el] of playing) {
           if (!wanted.has(key) || !el.isConnected) releaseVideo(key, el);
         }
-        // Start videos that are wanted
         for (const key of wanted) {
           const el = document.getElementById(`preview-${key}`);
           if (el) startVideo(key, el);
@@ -595,7 +746,7 @@ function app() {
 
     toggleAutoplayAll() {
       this.autoplayAll = !this.autoplayAll;
-      this.syncURL(true); // Save state to URL
+      this.syncURL(true);
       this.autoPreviews = [];
       this.observeCards();
     },
@@ -605,20 +756,17 @@ function app() {
       viewportObserver = null;
       resetVisibility();
       if (!this.autoplayAll || !this.topic) return;
-      // Cards behind the sticky filter form don't count as visible
       const headerHeight = this.$refs.filters?.offsetHeight ?? 0;
       viewportObserver = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
             const key = entry.target.dataset.previewKey;
-            // 0.99 tolerates sub-pixel rounding
             if (entry.isIntersecting && entry.intersectionRatio >= 0.99) {
               visible.add(key);
             } else {
               visible.delete(key);
             }
           }
-          // Wait for scrolling to settle so passing cards aren't downloaded
           clearTimeout(settleTimer);
           settleTimer = setTimeout(() => {
             this.autoPreviews = [...visible];
@@ -636,7 +784,6 @@ function app() {
     clearPreviews() {
       resetVisibility();
       this.autoPreviews = [];
-      // Release all currently playing videos
       for (const [key, el] of playing) {
         releaseVideo(key, el);
       }
@@ -645,7 +792,6 @@ function app() {
     previewError(key) {
       visible.delete(key);
       this.autoPreviews = this.autoPreviews.filter((k) => k !== key);
-      // Show the thumbnail again if the hovered preview failed
       if (key === `topic-${this.topic?.topic_id}-${this.hover}`)
         this.hover = null;
     },
