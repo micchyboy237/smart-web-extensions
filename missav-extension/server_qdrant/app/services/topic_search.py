@@ -286,9 +286,9 @@ class TopicSearchService:
             return results, count_result.count
 
     def get_topic_words(
-        self, topic_id: str, top_n: int = 50, query: Optional[str] = None
+        self, topic_id: str, top_n: int = 50, queries: Optional[List[str]] = None
     ) -> Dict[str, Any]:
-        """Get full word distribution for a topic with optional text filtering."""
+        """Get full word distribution for a topic with optional multi-query filtering."""
         try:
             code, idx_str = topic_id.split(":")
             topic_idx = int(idx_str)
@@ -305,14 +305,17 @@ class TopicSearchService:
         words = raw_data.get("words", [])
 
         # Apply Query Filter
-        if query:
-            query_lower = query.lower()
+        if queries:
             filtered_words = []
             for w in words:
                 term = w["word"]
-                if query_lower in term.lower():
-                    # Add priority flag for sorting
-                    w["_starts_with"] = term.lower().startswith(query_lower)
+                # Check if term matches ANY of the queries (OR logic)
+                if any(q and q.lower() in term.lower() for q in queries):
+                    # Add priority flag: starts with ANY query
+                    starts_with_any = any(
+                        term.lower().startswith(q.lower()) for q in queries if q
+                    )
+                    w["_starts_with"] = starts_with_any
                     filtered_words.append(w)
             words = filtered_words
 
@@ -342,9 +345,9 @@ class TopicSearchService:
         codes: Optional[List[str]] = None,
         topic_ids: Optional[List[str]] = None,
         top_n: int = 100,
-        query: Optional[str] = None,
+        queries: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
-        """Aggregate top keywords across selected topics with optional text filtering."""
+        """Aggregate top keywords across selected topics with optional multi-query filtering."""
         # 1. Build filter
         must_conditions = []
 
@@ -382,32 +385,33 @@ class TopicSearchService:
                 for kw in keywords:
                     term = kw["term"]
 
-                    # Apply Query Filter
-                    if query:
-                        q_lower = query.lower()
-                        t_lower = term.lower()
-                        if q_lower not in t_lower:
+                    # Apply Multi-Query Filter (OR Logic)
+                    if queries:
+                        if not any(q and q.lower() in term.lower() for q in queries):
                             continue
 
-                    score = kw.get("score", 0)
+                    score = kw.get("score", 0)  # This is the 'importance' in this topic
                     doc_count = kw.get("doc_count", 0)
 
                     if term not in all_keywords:
                         all_keywords[term] = {
                             "term": term,
                             "total_doc_count": 0,
-                            "avg_score": 0,
                             "occurrences": 0,
-                            "scores_sum": 0,
+                            "scores_sum": 0,  # Sum of importance scores
                             "_starts_with": False,
                         }
 
-                    # Update starts_with flag if it matches start
-                    if query and term.lower().startswith(query.lower()):
+                    # Update starts_with flag if it matches start of ANY query
+                    if queries and any(
+                        term.lower().startswith(q.lower()) for q in queries if q
+                    ):
                         all_keywords[term]["_starts_with"] = True
 
                     all_keywords[term]["total_doc_count"] += doc_count
-                    all_keywords[term]["scores_sum"] += score
+                    all_keywords[term]["scores_sum"] += (
+                        score  # Accumulate global weight
+                    )
                     all_keywords[term]["occurrences"] += 1
 
             if offset is None:
@@ -416,7 +420,7 @@ class TopicSearchService:
         # 3. Process and Sort
         result_list = []
         for term, data in all_keywords.items():
-            avg_score = (
+            avg_relevance = (
                 data["scores_sum"] / data["occurrences"]
                 if data["occurrences"] > 0
                 else 0
@@ -425,14 +429,17 @@ class TopicSearchService:
                 {
                     "term": term,
                     "total_doc_count": data["total_doc_count"],
-                    "avg_score": round(avg_score, 4),
+                    "avg_relevance": round(avg_relevance, 4),
+                    "total_weight": round(data["scores_sum"], 4),
                     "topic_occurrences": data["occurrences"],
                     "_starts_with": data["_starts_with"],
                 }
             )
 
-        # SORTING: Prioritize starts-with, then popularity
-        result_list.sort(key=lambda x: (not x["_starts_with"], -x["total_doc_count"]))
+        # SORTING:
+        # 1. Prioritize words starting with the query (True > False)
+        # 2. Then sort by total_weight (Global Impact)
+        result_list.sort(key=lambda x: (not x["_starts_with"], -x["total_weight"]))
 
         # Clean up temporary field and limit
         final_results = []

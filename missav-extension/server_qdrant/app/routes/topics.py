@@ -106,13 +106,15 @@ def get_topic_videos(
 def get_topic_words(
     topic_id: str,
     top_n: int = Query(50, description="Number of top words to return"),
-    query: Optional[str] = Query(None, description="Filter words by substring"),
+    queries: Optional[List[str]] = Query(
+        None, description="Filter words by multiple substrings (OR logic)"
+    ),
     client: QdrantClient = Depends(get_qdrant_client),
 ):
     """Get full word distribution for a topic for advanced visualizations."""
     service = TopicSearchService(client)
     try:
-        return service.get_topic_words(topic_id, top_n, query=query)
+        return service.get_topic_words(topic_id, top_n, queries=queries)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -126,14 +128,16 @@ def get_global_topic_words(
         None, description="Filter by specific topic IDs"
     ),
     top_n: int = Query(100, description="Number of top words to return"),
-    query: Optional[str] = Query(None, description="Filter words by substring"),
+    queries: Optional[List[str]] = Query(
+        None, description="Filter words by multiple substrings (OR logic)"
+    ),
     client: QdrantClient = Depends(get_qdrant_client),
 ):
     """Get aggregated top keywords across selected topics."""
     service = TopicSearchService(client)
     try:
         words = service.get_global_topic_words(
-            codes=codes, topic_ids=topic_ids, top_n=top_n, query=query
+            codes=codes, topic_ids=topic_ids, top_n=top_n, queries=queries
         )
         return {"words": words, "total_unique_terms": len(words)}
     except Exception as e:
