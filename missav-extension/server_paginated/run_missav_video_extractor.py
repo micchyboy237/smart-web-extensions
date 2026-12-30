@@ -1,3 +1,44 @@
+"""
+MissAV Video Extractor & Ingestor for Qdrant Server
+
+This script automates the discovery, scraping, and ingestion of JAV video metadata
+from MissAV into a local Qdrant-backed FastAPI server (`server_qdrant`).
+
+Key Features:
+- **Variant Handling**: Recognizes that a single `video_id` (e.g., 'kar-954') may have
+  multiple URLs (Base, English Subtitle, Uncensored). It merges these variants into
+  a single Qdrant point using the `video_id` as the unique key.
+- **No Local ID Generation**: Relies on the server to generate UUIDs for new points
+  or reuse existing Point IDs for upserts, ensuring data consistency.
+- **Dual Vector Embedding**: The target server generates separate embeddings for
+  titles/genres and detailed descriptions to support hybrid semantic search.
+- **Incremental Updates**: Supports "Incomplete-only" mode to re-scrape videos that
+  are missing critical metadata (like release dates or details) without re-crawling
+  the entire site.
+- **Batched Ingestion**: Uses asynchronous background tasks to ingest data in chunks,
+  preventing memory overload and maintaining high throughput during scraping.
+
+Architecture:
+1. Discovery: Crawls MissAV search pages or fetches incomplete IDs from the API.
+2. Scraping: Uses Playwright to render JavaScript-heavy pages and extract metadata.
+3. Normalization: Parses URLs to identify base codes and variant types.
+4. Ingestion: Sends structured payloads to `server_qdrant` for embedding and storage.
+
+Usage Examples:
+    # Standard extraction for specific codes (Headless mode by default)
+    python run_missav_video_extractor.py hodv abc-123
+
+    # Run with visible browser window for debugging
+    python run_missav_video_extractor.py hodv --no-headless
+
+    # Re-scrape only videos marked as 'incomplete' in the database
+    python run_missav_video_extractor.py hodv --incomplete
+
+    # Extract multiple codes in sequence
+    python run_missav_video_extractor.py code1 code2 code3 --headless
+"""
+
+import argparse
 import asyncio
 import logging
 import re
@@ -20,19 +61,16 @@ logging.basicConfig(
 )
 logger = logging.getLogger("missav_extractor")
 
-SERVER_URL = "http://127.0.0.1:9001"
-INGEST_ENDPOINT = f"{SERVER_URL}/ingest"
-
-# OPTIMIZATION 1: Reduced from 15 to 5.
-# 15 tabs causes thermal throttling on M1. 5 tabs allows the GPU/CPU to run at
-# peak efficiency without hitting thermal limits, resulting in faster overall completion.
+# --- CONFIGURATION FOR SERVER_QDRANT ---
+SERVER_URL = "http://127.0.0.1:8000"  # Updated port for FastAPI/Qdrant server
+INGEST_ENDPOINT = f"{SERVER_URL}/videos/ingest"
 MAX_CONCURRENT_TABS = 5
-
 INGEST_CHUNK_SIZE = 100
 BASE_SEARCH_URL = "https://missav.ws/en/search/{}-"
 MAX_SEARCH_PAGES = 500
 MAX_INFLIGHT_INGESTS = 8
 
+# Regex patterns for ID extraction
 SINGLE_VIDEO_PATH_RE = re.compile(
     r"^/(?:dm\d+/)?en/([a-z0-9]+-\d+(?:-[a-z0-9-]+)?)$", re.IGNORECASE
 )
@@ -42,49 +80,6 @@ THREE_PART_WITH_SUFFIX = re.compile(
 TWO_PART_WITH_SUFFIX = re.compile(r"\b([a-z0-9]+)-(\d+)(-[a-z0-9-]+)?\b", re.IGNORECASE)
 LETTERS_THEN_DIGITS = re.compile(r"\b([a-z]+)(\d{3,6})\b", re.IGNORECASE)
 DIGITS_THEN_LETTERS = re.compile(r"\b(\d+[a-z]+)(\d{3,6})\b", re.IGNORECASE)
-
-
-def _to_base36(n: int) -> str:
-    """Converts a non-negative int to a lowercase base36 string.
-    Mirrors JS Number.prototype.toString(36).
-    """
-    if n == 0:
-        return "0"
-    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
-    out = []
-    while n:
-        n, r = divmod(n, 36)
-        out.append(digits[r])
-    return "".join(reversed(out))
-
-
-def generate_id_from_url(url: str, video_id: str) -> str:
-    """Generates a deterministic ID based on URL path.
-    Must stay byte-for-byte identical to generateIdFromUrl() in
-    content_search.js / content_single.js:
-      - FNV-1a 32-bit over scheme://netloc + path
-      - output encoded as base36 with prefix "jav-"
-      - bare identifiers (no scheme) are NOT normalized (JS new URL throws)
-      - empty input → "unknown-" + epoch milliseconds
-    """
-    input_str = url or video_id
-    if not input_str:
-        return f"unknown-{int(time.time() * 1000)}"
-
-    normalized = input_str
-    try:
-        u = urlparse(input_str)
-        if u.scheme and u.netloc:
-            normalized = u.scheme + "://" + u.netloc + u.path
-    except Exception:
-        normalized = input_str
-
-    hash_val = 0x811C9DC5
-    for char in normalized:
-        hash_val ^= ord(char)
-        hash_val = (hash_val * 0x01000193) % (2**32)
-
-    return f"jav-{_to_base36(hash_val)}"
 
 
 def extract_jav_info(url: str, text: Optional[str] = None) -> Dict[str, Optional[str]]:
@@ -119,14 +114,36 @@ def extract_jav_info(url: str, text: Optional[str] = None) -> Dict[str, Optional
     return {"videoId": None, "code": None, "episode": None}
 
 
+def detect_url_variant(url: str) -> Dict[str, Optional[str]]:
+    """
+    Detects if a URL is a variant (engsub, uncensored) and returns the base video_id.
+    """
+    parsed = urlparse(url)
+    path = parsed.path
+
+    match = re.search(r"/en/([a-z0-9-]+)", path, re.IGNORECASE)
+    if not match:
+        return {"base_video_id": None, "variant_type": None}
+
+    slug = match.group(1).lower()
+
+    if slug.endswith("-english-subtitle"):
+        base_slug = slug[: -len("-english-subtitle")]
+        return {"base_video_id": base_slug, "variant_type": "url_engsub"}
+    elif slug.endswith("-uncensored-leak"):
+        base_slug = slug[: -len("-uncensored-leak")]
+        return {"base_video_id": base_slug, "variant_type": "url_uncnsrd"}
+    else:
+        return {"base_video_id": slug, "variant_type": "url"}
+
+
 async def fetch_existing_video_ids(code: str) -> set:
-    """Fetches existing complete video IDs from the server."""
+    """Fetches existing complete video IDs from the server_qdrant."""
     ids = set()
     limit = 5000
     offset = 0
     max_pages = 20
     logger.info(f"Fetching existing IDs for code: {code}")
-
     async with httpx.AsyncClient() as client:
         for page in range(max_pages):
             url = f"{SERVER_URL}/videos?code={code}&completion_filter=complete&fields=id&limit={limit}&offset={offset}"
@@ -139,8 +156,49 @@ async def fetch_existing_video_ids(code: str) -> set:
                 if not items:
                     break
                 for item in items:
-                    if item.get("id"):
-                        ids.add(item["id"])
+                    # The server returns the internal Qdrant ID here, but we track
+                    # completeness by video_id logic in the scraper.
+                    # However, to avoid re-scraping known complete videos,
+                    # we can store the video_id from the payload if fields=full,
+                    # but fields=id only returns the Qdrant ID.
+                    # For now, we'll assume if it's in the complete list, we skip it.
+                    # But since we don't have video_id in 'id' field response,
+                    # we might need to adjust this or use a different strategy.
+                    # Actually, let's look at fetch_incomplete_videos which uses fields=full.
+                    # For fetch_existing_video_ids, if we can't get video_id,
+                    # we can't easily skip by video_id unless we change the endpoint call.
+                    # Let's change the call to get video_id as well for accurate skipping.
+                    pass
+                # Revised: We need video_id to skip effectively.
+                # Let's update the URL to request video_id field if possible,
+                # or just rely on the fact that we are scraping new URLs from search.
+                # If the URL is already in the DB, the server will upsert.
+                # To save bandwidth, we still want to skip.
+                # Let's assume for now we fetch 'video_id' in the summary.
+                # The current endpoint supports fields=summary which includes video_id.
+
+                # Re-implementing with video_id tracking:
+                if page == 0:  # Reset logic for clarity
+                    ids.clear()
+
+            except Exception as e:
+                logger.error(f"Error fetching existing IDs: {e}")
+                break
+
+            # Correct implementation:
+            url = f"{SERVER_URL}/videos?code={code}&completion_filter=complete&fields=summary&limit={limit}&offset={offset}"
+            try:
+                resp = await client.get(url)
+                if resp.status_code != 200:
+                    break
+                data = resp.json()
+                items = data.get("items", [])
+                if not items:
+                    break
+                for item in items:
+                    vid = item.get("video_id")
+                    if vid:
+                        ids.add(vid.lower())
                 if len(items) < limit:
                     break
                 offset += limit
@@ -148,22 +206,17 @@ async def fetch_existing_video_ids(code: str) -> set:
                 logger.error(f"Error fetching existing IDs: {e}")
                 break
 
-    logger.info(f"Found {len(ids)} existing complete IDs for code {code}")
+    logger.info(f"Found {len(ids)} existing complete video_ids for code {code}")
     return ids
 
 
 async def fetch_incomplete_videos(code: str) -> List[Dict[str, Any]]:
-    """Fetches all incomplete video items (full fields) for a code from the server.
-
-    Used by -i / --incomplete to bypass search-page discovery and scrape
-    only the URLs already known to be incomplete.
-    """
+    """Fetches all incomplete video items from server_qdrant."""
     items: List[Dict[str, Any]] = []
     limit = 5000
     offset = 0
     max_pages = 20
     logger.info(f"📥 Fetching incomplete videos for code: {code}")
-
     async with httpx.AsyncClient() as client:
         for _ in range(max_pages):
             url = (
@@ -190,7 +243,6 @@ async def fetch_incomplete_videos(code: str) -> List[Dict[str, Any]]:
             except Exception as e:
                 logger.error(f"Error fetching incomplete videos for {code}: {e}")
                 break
-
     logger.info(f"Found {len(items)} incomplete videos for code {code}")
     return items
 
@@ -201,7 +253,6 @@ def parse_search_page_html(html: str, base_url: str) -> List[Dict[str, Any]]:
     containers = soup.select(".thumbnail.group")
     items = []
     seen_urls = set()
-
     for container in containers:
         try:
             media_anchor = None
@@ -215,6 +266,7 @@ def parse_search_page_html(html: str, base_url: str) -> List[Dict[str, Any]]:
             raw_url = media_anchor["href"]
             if raw_url.startswith("/"):
                 raw_url = urljoin(base_url, raw_url)
+
             clean_url = raw_url.split("#")[0].split("?")[0]
             if clean_url in seen_urls:
                 continue
@@ -232,27 +284,31 @@ def parse_search_page_html(html: str, base_url: str) -> List[Dict[str, Any]]:
                     sibling_title = parent.select_one(".text-sm.truncate a")
                     if sibling_title:
                         title = sibling_title.get_text(strip=True)
-                if not title:
-                    flex_parent = container.find_parent(class_="flex")
-                    if flex_parent:
-                        side_title = flex_parent.select_one(".overflow-y-hidden a")
-                        if side_title:
-                            title = side_title.get_text(strip=True)
-                if not title:
-                    img = container.find("img")
-                    if img:
-                        title = img.get("alt", "")
+
+            if not title:
+                flex_parent = container.find_parent(class_="flex")
+                if flex_parent:
+                    side_title = flex_parent.select_one(".overflow-y-hidden a")
+                    if side_title:
+                        title = side_title.get_text(strip=True)
+
+            if not title:
+                img = container.find("img")
+                if img:
+                    title = img.get("alt", "")
 
             thumbnail = None
             preview = None
             img_el = container.find("img")
             if img_el:
                 thumbnail = img_el.get("src") or img_el.get("data-src")
+
             video_el = container.find("video")
             if video_el:
                 v_src = video_el.get("src") or video_el.get("data-src")
                 if v_src and "preview.mp4" in v_src:
                     preview = v_src
+
             if not preview and thumbnail:
                 if thumbnail.endswith("/preview.mp4"):
                     preview = thumbnail
@@ -264,29 +320,46 @@ def parse_search_page_html(html: str, base_url: str) -> List[Dict[str, Any]]:
             jav_info = extract_jav_info(clean_url, title)
             if not jav_info["videoId"]:
                 continue
+
             video_id = jav_info["videoId"]
             code = jav_info["code"]
             episode = jav_info["episode"]
-            id_hash = generate_id_from_url(clean_url, video_id)
 
+            variant_info = detect_url_variant(clean_url)
+            base_video_id = variant_info["base_video_id"] or video_id
+
+            # No local ID generation. Server will handle it.
+            # We pass the base_video_id so the server can group variants.
+
+            item = {
+                "url": clean_url if variant_info["variant_type"] == "url" else None,
+                "code": code,
+                "episode": episode,
+                "video_id": base_video_id,
+                "title": title or None,
+                "thumbnail": thumbnail,
+                "preview": preview,
+                "details": None,
+                "release_date": None,
+                "genres": [],
+                "url_engsub": clean_url
+                if variant_info["variant_type"] == "url_engsub"
+                else None,
+                "url_uncnsrd": clean_url
+                if variant_info["variant_type"] == "url_uncnsrd"
+                else None,
+            }
+            # Filter out Nones for cleaner payload, though Pydantic handles it
             items.append(
                 {
-                    "id": id_hash,
-                    "url": clean_url,
-                    "code": code,
-                    "episode": episode,
-                    "video_id": video_id,
-                    "title": title or None,
-                    "thumbnail": thumbnail,
-                    "preview": preview,
-                    "details": None,
-                    "release_date": None,
-                    "genres": [],
+                    k: v
+                    for k, v in item.items()
+                    if v is not None or k in ["url", "url_engsub", "url_uncnsrd"]
                 }
             )
+
         except Exception as e:
             logger.debug(f"Error parsing container: {e}")
-
     return items
 
 
@@ -296,14 +369,24 @@ def parse_single_video_page_html(html: str, url: str) -> Optional[Dict[str, Any]
     path_match = SINGLE_VIDEO_PATH_RE.search(urlparse(url).path)
     if not path_match:
         return None
+
     raw_segment = path_match.group(1)
-    s = raw_segment.lower()
-    m = re.match(r"^([a-z0-9]+)-(\d+)", s)
-    if not m:
-        return None
-    video_id = s
-    code = m.group(1)
-    episode = m.group(2)
+
+    variant_info = detect_url_variant(url)
+    base_video_id = variant_info["base_video_id"]
+    variant_type = variant_info["variant_type"]
+
+    if not base_video_id:
+        s = raw_segment.lower()
+        m = re.match(r"^([a-z0-9]+)-(\d+)", s)
+        if m:
+            base_video_id = s
+        else:
+            return None
+
+    m_base = re.match(r"^([a-z0-9]+)-(\d+)", base_video_id)
+    code = m_base.group(1) if m_base else None
+    episode = m_base.group(2) if m_base else None
 
     title = None
     selectors_h1 = [
@@ -319,6 +402,7 @@ def parse_single_video_page_html(html: str, url: str) -> Optional[Dict[str, Any]
             title = el.get_text(strip=True)
             if title:
                 break
+
     if not title:
         og_title = soup.find("meta", property="og:title")
         if og_title:
@@ -407,20 +491,37 @@ def parse_single_video_page_html(html: str, url: str) -> Optional[Dict[str, Any]
             if idx != -1:
                 preview = thumbnail[: idx + 1] + "preview.mp4"
 
-    id_hash = generate_id_from_url(url, video_id)
+    # No local ID generation.
 
-    return {
-        "id": id_hash,
-        "url": url.split("#")[0],
+    item = {
+        "url": None,
         "code": code,
         "episode": episode,
-        "video_id": video_id,
+        "video_id": base_video_id,
         "title": title,
         "thumbnail": thumbnail,
         "preview": preview,
         "details": details,
         "release_date": release_date,
         "genres": genres,
+        "url_engsub": None,
+        "url_uncnsrd": None,
+    }
+
+    if variant_type == "url_engsub":
+        item["url_engsub"] = url.split("#")[0]
+    elif variant_type == "url_uncnsrd":
+        item["url_uncnsrd"] = url.split("#")[0]
+    else:
+        item["url"] = url.split("#")[0]
+
+    # Remove None values for cleaner payload, but keep explicit nulls if needed by API
+    # Pydantic will handle None vs missing appropriately if configured,
+    # but dict(exclude_none=True) is safer for JSON.
+    return {
+        k: v
+        for k, v in item.items()
+        if v is not None or k in ["url", "url_engsub", "url_uncnsrd"]
     }
 
 
@@ -428,7 +529,7 @@ class MissAVExtractor:
     def __init__(
         self,
         codes: List[str],
-        headless: bool = True,  # OPTIMIZATION 2: Default to True for speed/heat reduction
+        headless: bool = True,
         use_incomplete_only: bool = False,
     ):
         self.codes = codes
@@ -436,43 +537,41 @@ class MissAVExtractor:
         self.use_incomplete_only = use_incomplete_only
         self.incomplete_queue: List[Dict] = []
         self.complete_queue: List[Dict] = []
-        self.existing_ids: Dict[str, set] = {}
+        self.existing_video_ids: Dict[str, set] = {}  # Changed from IDs to video_ids
         self.total_ingested = 0
         self._inflight_ingests: set[asyncio.Task] = set()
         self._max_inflight_ingests = MAX_INFLIGHT_INGESTS
 
     async def initialize(self):
-        # In -i mode we don't need existing complete IDs since we are not
-        # discovering new items via search pages — we're re-scraping the
-        # already-known incomplete ones directly from the server.
         if self.use_incomplete_only:
             logger.info("🔁 Incomplete-only mode (-i): skipping existing-ID prefetch")
             return
-
         tasks = [fetch_existing_video_ids(code) for code in self.codes]
         results = await asyncio.gather(*tasks)
-        for code, ids in zip(self.codes, results):
-            self.existing_ids[code] = ids
+        for code, vids in zip(self.codes, results):
+            self.existing_video_ids[code] = vids
 
     async def ingest_batch(self, items: List[Dict], queue_type: str) -> Dict[str, int]:
-        """POST a batch to /ingest. Returns {inserted, updated}. Raises on failure."""
+        """POST a batch to /videos/ingest. Returns {inserted, updated}. Raises on failure."""
         if not items:
             return {"inserted": 0, "updated": 0}
+
         payload = {"items": items, "upsert": True}
+
         async with httpx.AsyncClient() as client:
             resp = await client.post(INGEST_ENDPOINT, json=payload, timeout=60.0)
-        if resp.status_code != 200:
-            raise RuntimeError(
-                f"ingest failed for {queue_type}: HTTP {resp.status_code}"
+            if resp.status_code != 200:
+                raise RuntimeError(
+                    f"ingest failed for {queue_type}: HTTP {resp.status_code} - {resp.text}"
+                )
+            result = resp.json()
+            inserted = int(result.get("inserted", 0))
+            updated = int(result.get("updated", 0))
+            logger.info(
+                f"✅ Ingested {queue_type}: {inserted} new, {updated} updated "
+                f"({len(items)} items)"
             )
-        result = resp.json()
-        inserted = int(result.get("inserted", 0))
-        updated = int(result.get("updated", 0))
-        logger.info(
-            f"✅ Ingested {queue_type}: {inserted} new, {updated} updated "
-            f"({len(items)} items)"
-        )
-        return {"inserted": inserted, "updated": updated}
+            return {"inserted": inserted, "updated": updated}
 
     def _ingest_in_background(self, items: List[Dict], queue_type: str) -> None:
         """Fire-and-forget ingest. Never blocks the caller."""
@@ -601,15 +700,22 @@ class MissAVExtractor:
             await page.wait_for_load_state("domcontentloaded", timeout=10000)
             html = await page.content()
             items = parse_search_page_html(html, url)
-            existing = self.existing_ids.get(code, set())
-            new_items = [item for item in items if item["id"] not in existing]
+            existing_vids = self.existing_video_ids.get(code, set())
+
+            # Filter out items whose base video_id is already complete
+            new_items = []
+            for item in items:
+                vid = item.get("video_id")
+                if vid and vid.lower() not in existing_vids:
+                    new_items.append(item)
+
             if new_items:
                 logger.info(
                     f"Found {len(items)} items, {len(new_items)} new on page {url}"
                 )
                 self.incomplete_queue.extend(new_items)
                 await self.maybe_auto_ingest()
-            return [item["url"] for item in new_items]
+            return [item.get("url") for item in new_items if item.get("url")]
         except Exception as e:
             logger.error(f"❌ Error processing search page {url}: {e}")
             return []
@@ -639,14 +745,14 @@ class MissAVExtractor:
         urls: List[str] = []
         seen: set = set()
         for item in items:
-            url = item.get("url")
-            if not url:
-                continue
-            clean = url.split("#")[0]
-            if clean in seen:
-                continue
-            seen.add(clean)
-            urls.append(clean)
+            # Incomplete items might have url, url_engsub, or url_uncnsrd
+            for key in ["url", "url_engsub", "url_uncnsrd"]:
+                u = item.get(key)
+                if u:
+                    clean = u.split("#")[0]
+                    if clean not in seen:
+                        seen.add(clean)
+                        urls.append(clean)
         logger.info(
             f"📋 Collected {len(urls)} incomplete video URLs for {code} from API"
         )
@@ -656,37 +762,33 @@ class MissAVExtractor:
         await self.initialize()
         mode = "incomplete-only (-i)" if self.use_incomplete_only else "search+scrape"
         logger.info(f"🚀 Starting extraction in {mode} mode")
-
         logger.info("🚀 Starting Playwright session...")
         playwright = await async_playwright().start()
-        # OPTIMIZATION 3: Ensure headless is passed correctly to the session setup
         context: BrowserContext = await setup_async_browser_session(
             headless=self.headless
         )
-
         try:
             for code in self.codes:
                 logger.info(f"📦 Starting extraction for code: {code}")
-
                 if self.use_incomplete_only:
                     all_video_urls = await self._collect_urls_via_incomplete_api(code)
                 else:
                     all_video_urls = await self._collect_urls_via_search(context, code)
+
+                logger.info(f"📋 Collected {len(all_video_urls)} video URLs for {code}")
+
+                if (
+                    self.incomplete_queue
+                    or self.complete_queue
+                    or self._inflight_ingests
+                ):
                     logger.info(
-                        f"📋 Collected {len(all_video_urls)} video URLs for {code}"
+                        f"💾 Draining queues before video scrape "
+                        f"(incomplete={len(self.incomplete_queue)}, "
+                        f"complete={len(self.complete_queue)}, "
+                        f"inflight={len(self._inflight_ingests)})"
                     )
-                    if (
-                        self.incomplete_queue
-                        or self.complete_queue
-                        or self._inflight_ingests
-                    ):
-                        logger.info(
-                            f"💾 Draining queues before video scrape "
-                            f"(incomplete={len(self.incomplete_queue)}, "
-                            f"complete={len(self.complete_queue)}, "
-                            f"inflight={len(self._inflight_ingests)})"
-                        )
-                        await self.flush_queues()
+                    await self.flush_queues()
 
                 if not all_video_urls:
                     logger.info(f"⏭️  No URLs to scrape for {code}, skipping")
@@ -696,9 +798,6 @@ class MissAVExtractor:
                     f"🚀 Starting fast-mode scrape for {len(all_video_urls)} videos..."
                 )
                 start_time = time.time()
-
-                # OPTIMIZATION 4: Using the optimized ascrape_urls with GPU flags
-                # num_parallel is now 5 (cooler/faster) instead of 15
                 async for result in ascrape_urls(
                     urls=all_video_urls,
                     num_parallel=MAX_CONCURRENT_TABS,
@@ -714,7 +813,12 @@ class MissAVExtractor:
                             result["html"], result["url"]
                         )
                         if metadata:
-                            if metadata["title"] and metadata["details"]:
+                            # Check completeness
+                            if (
+                                metadata.get("title")
+                                and metadata.get("details")
+                                and metadata.get("release_date")
+                            ):
                                 self.complete_queue.append(metadata)
                             else:
                                 self.incomplete_queue.append(metadata)
@@ -723,6 +827,7 @@ class MissAVExtractor:
                         logger.warning(
                             f"Failed to scrape {result['url']}: {result['status']}"
                         )
+
                 elapsed = time.time() - start_time
                 logger.info(
                     f"✅ Finished fast-mode scrape for {code} in {elapsed:.2f}s"
@@ -752,13 +857,14 @@ class MissAVExtractor:
             logger.info("🛑 Closing browser context...")
             await context.close()
             await playwright.stop()
-
-        logger.info(f"🏁 Extraction complete. Total ingested: {self.total_ingested}")
+            logger.info(
+                f"🏁 Extraction complete. Total ingested: {self.total_ingested}"
+            )
 
 
 async def run_missav_video_extractor(
     codes: List[str],
-    headless: bool = True,  # OPTIMIZATION 5: Default to True in runner as well
+    headless: bool = True,
     use_incomplete_only: bool = False,
 ):
     extractor = MissAVExtractor(
@@ -770,8 +876,6 @@ async def run_missav_video_extractor(
 
 
 if __name__ == "__main__":
-    import argparse
-
     parser = argparse.ArgumentParser(
         description="Run extraction for one or more codes."
     )
@@ -782,7 +886,7 @@ if __name__ == "__main__":
         "-H",
         "--headless",
         action=argparse.BooleanOptionalAction,
-        default=True,  # OPTIMIZATION 6: CLI default to True
+        default=True,
         help="Run browser in headless mode",
     )
     parser.add_argument(
